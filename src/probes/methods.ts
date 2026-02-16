@@ -14,7 +14,7 @@ async function timedFetch(
   url: string,
   method: string,
   timeoutMs: number,
-): Promise<{ status: number; headers: Headers } | null> {
+): Promise<{ status: number; headers: Headers; body: string } | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -24,7 +24,8 @@ async function timedFetch(
       // Follow redirects so we see the final status
       redirect: 'follow',
     });
-    return { status: res.status, headers: res.headers };
+    const body = await res.text();
+    return { status: res.status, headers: res.headers, body };
   } catch {
     return null; // unreachable / aborted
   } finally {
@@ -92,11 +93,12 @@ function checkTrace(
   };
 }
 
-function checkTrack(
+async function checkTrack(
   endpoint: string,
-  res: { status: number; headers: Headers } | null,
+  res: { status: number; headers: Headers; body: string } | null,
   durationMs: number,
-): ProbeResult {
+  timeoutMs: number,
+): Promise<ProbeResult> {
   if (!res) {
     return {
       id: 'V9.2.2',
@@ -123,12 +125,50 @@ function checkTrack(
   }
 
   if (isSuccess(res.status)) {
+    const contentType = res.headers.get('content-type') ?? '';
+    const isRealTrack = contentType.toLowerCase().startsWith('message/http');
+
+    if (isRealTrack) {
+      // Content-Type confirms the server genuinely supports TRACK
+      return {
+        id: 'V9.2.2',
+        category: 'method_enforcement',
+        name: 'TRACK method blocked',
+        status: 'fail',
+        evidence: `HTTP ${res.status}, Content-Type: ${contentType}`,
+        remediation:
+          'Disable the TRACK method on the server. Most modern servers do not support TRACK, but legacy IIS installations may. Ensure the verb is explicitly denied in request-filtering rules.',
+        endpoint,
+        duration_ms: durationMs,
+      };
+    }
+
+    // 2xx but not message/http — CDNs (e.g. Cloudflare) often treat unknown
+    // verbs as GET. Fetch a GET baseline and compare response bodies.
+    const getRes = await timedFetch(endpoint, 'GET', timeoutMs);
+    const bodiesMatch = getRes != null && getRes.body === res.body;
+
+    if (bodiesMatch) {
+      return {
+        id: 'V9.2.2',
+        category: 'method_enforcement',
+        name: 'TRACK method blocked',
+        status: 'warn',
+        evidence: `HTTP ${res.status}; response body identical to GET — CDN/server likely treated TRACK as GET`,
+        remediation:
+          'The server returned 200 for TRACK but the response is identical to a normal GET, which usually means a CDN or reverse-proxy handled the unknown verb as GET. Consider configuring the origin or edge to reject unknown HTTP methods explicitly.',
+        endpoint,
+        duration_ms: durationMs,
+      };
+    }
+
+    // 2xx, not message/http, but body differs from GET — suspicious
     return {
       id: 'V9.2.2',
       category: 'method_enforcement',
       name: 'TRACK method blocked',
       status: 'fail',
-      evidence: `HTTP ${res.status}`,
+      evidence: `HTTP ${res.status}, Content-Type: ${contentType}`,
       remediation:
         'Disable the TRACK method on the server. Most modern servers do not support TRACK, but legacy IIS installations may. Ensure the verb is explicitly denied in request-filtering rules.',
       endpoint,
@@ -297,7 +337,7 @@ export async function probeMethods(
     const trackStart = performance.now();
     const trackRes = await timedFetch(endpoint, 'TRACK', timeoutMs);
     const trackDuration = Math.round(performance.now() - trackStart);
-    results.push(checkTrack(endpoint, trackRes, trackDuration));
+    results.push(await checkTrack(endpoint, trackRes, trackDuration, timeoutMs));
 
     // V9.2.3 — PATCH (as likely unsupported method for GET endpoints)
     const patchStart = performance.now();

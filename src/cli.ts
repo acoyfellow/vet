@@ -117,7 +117,7 @@ const scanCommand = Command.make(
           error: { message, code: 'SCAN_FAILED' },
           fix: 'Check the target URL is reachable and try again',
           next_actions: [
-            { command: `vet ${config.target} --verbose`, description: 'Re-run with verbose output for debugging' },
+            { command: `vet scan ${config.target} --verbose`, description: 'Re-run with verbose output for debugging' },
           ],
         };
         yield* Console.log(JSON.stringify(envelope, null, 2));
@@ -138,21 +138,21 @@ function buildNextActions(
 
   if (failedCats.length > 0) {
     actions.push({
-      command: `vet ${config.target} --only ${failedCats.join(',')} --verbose`,
+      command: `vet scan ${config.target} --only ${failedCats.join(',')} --verbose`,
       description: `Re-scan ${failedCats.length} failing categories with verbose output`,
     });
   }
 
   if (!config.verbose) {
     actions.push({
-      command: `vet ${config.target} --verbose`,
+      command: `vet scan ${config.target} --verbose`,
       description: 'Run again with verbose output to see each probe',
     });
   }
 
   if (report.summary.fail === 0 && report.summary.warn === 0) {
     actions.push({
-      command: `vet ${config.target} --format summary`,
+      command: `vet scan ${config.target} --format summary`,
       description: 'All checks passed! Get a compact summary.',
     });
   }

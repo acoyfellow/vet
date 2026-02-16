@@ -39,9 +39,21 @@ export async function scan(config: ScanConfig): Promise<ScanReport> {
   let probes = ALL_PROBES;
   if (config.categories && config.categories.length > 0) {
     const only = new Set(config.categories.map((c) => c.toLowerCase()));
+    const validNames = new Set(ALL_PROBES.flatMap((p) => [p.name, p.category]));
+    const invalid = [...only].filter((c) => !validNames.has(c));
+    if (invalid.length > 0 && config.verbose) {
+      process.stderr.write(
+        `Warning: unknown categories: ${invalid.join(', ')}. Valid: ${ALL_PROBES.map((p) => p.name).join(', ')}\n`
+      );
+    }
     probes = probes.filter(
       (p) => only.has(p.name) || only.has(p.category)
     );
+    if (probes.length === 0) {
+      process.stderr.write(
+        `No matching probe categories. Valid names: ${ALL_PROBES.map((p) => p.name).join(', ')}\n`
+      );
+    }
   }
 
   // 3. Run passive probes in parallel

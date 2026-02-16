@@ -38,14 +38,24 @@ const INTERNAL_PATH_PATTERNS: RegExp[] = [
 ];
 
 const DB_ERROR_STRINGS: string[] = [
-  'SQL',
+  'SQL syntax',
+  'SQL error',
+  'SQL statement',
   'mysql',
   'postgresql',
   'sqlite',
   'SQLSTATE',
   'ORA-',
   'syntax error at',
+  'JDBC',
+  'query error',
 ];
+
+const LEAKED_SQL_RE =
+  /\b(SELECT|INSERT|UPDATE|DELETE)\b.+\b(FROM|INTO|SET|WHERE)\b/i;
+
+const EXCEPTION_CLASS_RE =
+  /\b(TypeError|NullPointerException|RuntimeError|ValueError|ClassCastException|ArrayIndexOutOfBoundsException|NullReferenceException|ArgumentException|KeyError|AttributeError|IndexError|NameError|IOError|FileNotFoundException|StackOverflowError|OutOfMemoryError|IllegalArgumentException|IllegalStateException|ArithmeticException|SecurityException)\b/;
 
 const AUTH_DETAIL_PATTERNS: RegExp[] = [
   /user not found/i,
@@ -125,6 +135,15 @@ async function collectResponses(
     collect(
       `${endpoint}/__nonexistent_path_vet`,
       { method: 'GET' },
+      timeoutMs,
+    ),
+    // 5. Invalid auth token to trigger 401/403
+    collect(
+      endpoint,
+      {
+        method: 'GET',
+        headers: { 'Authorization': 'Bearer vet_invalid_token_probe' },
+      },
       timeoutMs,
     ),
   ]);
@@ -284,6 +303,7 @@ function checkDatabaseErrors(
   }
   for (const r of responses) {
     if (!r.reachable) continue;
+    // Check for DB error string literals
     for (const ds of DB_ERROR_STRINGS) {
       const idx = r.body.indexOf(ds);
       if (idx !== -1) {
@@ -300,6 +320,20 @@ function checkDatabaseErrors(
           duration_ms: Math.round(performance.now() - start),
         };
       }
+    }
+    // Check for leaked SQL statements
+    const sqlMatch = LEAKED_SQL_RE.exec(r.body);
+    if (sqlMatch) {
+      return {
+        id: 'V7.4.4',
+        category: CATEGORY,
+        name: 'No database errors in responses',
+        status: 'fail',
+        evidence: truncate(sqlMatch[0], 200),
+        remediation: REMEDIATION,
+        endpoint,
+        duration_ms: Math.round(performance.now() - start),
+      };
     }
   }
   return {
@@ -369,6 +403,71 @@ function checkAuthDetails(
   };
 }
 
+function check500GenericBody(
+  responses: CollectedResponse[],
+  endpoint: string,
+): ProbeResult {
+  const start = performance.now();
+  if (responses.every(r => !r.reachable)) {
+    return {
+      id: 'V7.4.6',
+      category: CATEGORY,
+      name: 'Server errors use short generic body',
+      status: 'skip',
+      endpoint,
+      duration_ms: Math.round(performance.now() - start),
+    };
+  }
+  const serverErrors = responses.filter(r => r.reachable && r.status >= 500);
+  if (serverErrors.length === 0) {
+    return {
+      id: 'V7.4.6',
+      category: CATEGORY,
+      name: 'Server errors use short generic body',
+      status: 'pass',
+      endpoint,
+      duration_ms: Math.round(performance.now() - start),
+    };
+  }
+  for (const r of serverErrors) {
+    // Check for overly long error bodies
+    if (r.body.length > 500) {
+      return {
+        id: 'V7.4.6',
+        category: CATEGORY,
+        name: 'Server errors use short generic body',
+        status: 'fail',
+        evidence: `Response body too long (${r.body.length} chars, status ${r.status})`,
+        remediation: REMEDIATION,
+        endpoint,
+        duration_ms: Math.round(performance.now() - start),
+      };
+    }
+    // Check for exception class names
+    const exMatch = EXCEPTION_CLASS_RE.exec(r.body);
+    if (exMatch) {
+      return {
+        id: 'V7.4.6',
+        category: CATEGORY,
+        name: 'Server errors use short generic body',
+        status: 'fail',
+        evidence: `Exception class leaked: ${exMatch[0]} (status ${r.status})`,
+        remediation: REMEDIATION,
+        endpoint,
+        duration_ms: Math.round(performance.now() - start),
+      };
+    }
+  }
+  return {
+    id: 'V7.4.6',
+    category: CATEGORY,
+    name: 'Server errors use short generic body',
+    status: 'pass',
+    endpoint,
+    duration_ms: Math.round(performance.now() - start),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Main export
 // ---------------------------------------------------------------------------
@@ -389,6 +488,7 @@ export async function probeErrors(
       checkInternalPaths(responses, endpoint),
       checkDatabaseErrors(responses, endpoint),
       checkAuthDetails(responses, endpoint),
+      check500GenericBody(responses, endpoint),
     );
   }
 

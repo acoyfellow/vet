@@ -7,7 +7,6 @@ const COMMON_PATHS = [
   '/api/v1',
   '/.well-known/openid-configuration',
   '/.well-known/oauth-authorization-server',
-  '/robots.txt',
   '/sitemap.xml',
   '/login',
   '/oauth/token',
@@ -21,7 +20,6 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
 
   // Always include the base URL
   found.add(base);
-  found.add(base + '/');
 
   // Probe common paths
   const timeout = config.timeout ?? 10000;
@@ -36,8 +34,8 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
         redirect: 'manual',
       });
       clearTimeout(timer);
-      if (res.status < 404) {
-        found.add(url);
+      if (res.status < 404 || res.status === 405) {
+        found.add(url.replace(/\/$/, ''));
       }
     } catch {
       // endpoint doesn't exist or unreachable
@@ -56,7 +54,7 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
       const spec = await res.json() as { paths?: Record<string, unknown> };
       if (spec.paths) {
         for (const path of Object.keys(spec.paths)) {
-          found.add(base + path);
+          found.add((base + path).replace(/\/$/, ''));
         }
       }
     } catch {
@@ -79,7 +77,7 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
         if (match?.[1]) {
           const path = match[1].trim();
           if (path !== '/' && path.length > 1) {
-            found.add(base + path);
+            found.add((base + path).replace(/\/$/, ''));
           }
         }
       }
