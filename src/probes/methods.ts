@@ -1,6 +1,7 @@
 // vet – HTTP method enforcement probe (ASVS V9.2.x)
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
+import { safeFetch } from '../utils.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -15,22 +16,15 @@ async function timedFetch(
   method: string,
   timeoutMs: number,
 ): Promise<{ status: number; headers: Headers; body: string } | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      method,
-      signal: controller.signal,
-      // Follow redirects so we see the final status
-      redirect: 'follow',
-    });
-    const body = await res.text();
-    return { status: res.status, headers: res.headers, body };
-  } catch {
-    return null; // unreachable / aborted
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await safeFetch(url, {
+    method,
+    // Follow redirects so we see the final status
+    redirect: 'follow',
+    timeout: timeoutMs,
+  });
+  if (!res) return null;
+  const body = await res.text();
+  return { status: res.status, headers: res.headers, body };
 }
 
 // ---------------------------------------------------------------------------
@@ -162,15 +156,35 @@ async function checkTrack(
       };
     }
 
-    // 2xx, not message/http, but body differs from GET — suspicious
+    // 2xx, not message/http, but body differs from GET.
+    // Check whether the body echoes back request content (like a real TRACE/TRACK would).
+    const bodyLower = res.body.toLowerCase();
+    const echosRequest = bodyLower.includes('track / ') || bodyLower.includes('track /');
+
+    if (echosRequest) {
+      // Server genuinely echoes the request — true TRACK behaviour
+      return {
+        id: 'V9.2.2',
+        category: 'method_enforcement',
+        name: 'TRACK method blocked',
+        status: 'fail',
+        evidence: `HTTP ${res.status}, Content-Type: ${contentType}; response echoes request`,
+        remediation:
+          'Disable the TRACK method on the server. Most modern servers do not support TRACK, but legacy IIS installations may. Ensure the verb is explicitly denied in request-filtering rules.',
+        endpoint,
+        duration_ms: durationMs,
+      };
+    }
+
+    // 2xx but no echo — server accepted the verb but didn't act like TRACK
     return {
       id: 'V9.2.2',
       category: 'method_enforcement',
       name: 'TRACK method blocked',
-      status: 'fail',
-      evidence: `HTTP ${res.status}, Content-Type: ${contentType}`,
+      status: 'warn',
+      evidence: `HTTP ${res.status}, Content-Type: ${contentType}; response does not echo request`,
       remediation:
-        'Disable the TRACK method on the server. Most modern servers do not support TRACK, but legacy IIS installations may. Ensure the verb is explicitly denied in request-filtering rules.',
+        'The server returned 2xx for TRACK but did not echo the request body, so it is unlikely a genuine TRACK implementation. Consider rejecting unknown HTTP methods explicitly.',
       endpoint,
       duration_ms: durationMs,
     };

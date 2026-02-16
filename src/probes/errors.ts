@@ -3,6 +3,7 @@
 // for leaked internals (stack traces, versions, paths, DB errors, auth details).
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
+import { safeFetch } from '../utils.ts';
 
 // ---------------------------------------------------------------------------
 // Detection patterns
@@ -90,17 +91,10 @@ async function collect(
   init: RequestInit,
   timeoutMs: number,
 ): Promise<CollectedResponse> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { ...init, signal: controller.signal, redirect: 'follow' });
-    const raw = await res.text();
-    return { body: truncate(raw, 2000), status: res.status, reachable: true };
-  } catch {
-    return { body: '', status: 0, reachable: false };
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await safeFetch(url, { ...init, redirect: 'follow', timeout: timeoutMs });
+  if (!res) return { body: '', status: 0, reachable: false };
+  const raw = await res.text();
+  return { body: truncate(raw, 2000), status: res.status, reachable: true };
 }
 
 /** Probe a single endpoint with the four bad-input requests. */
@@ -158,7 +152,6 @@ function checkStackTraces(
   responses: CollectedResponse[],
   endpoint: string,
 ): ProbeResult {
-  const start = performance.now();
   if (responses.every(r => !r.reachable)) {
     return {
       id: 'V7.4.1',
@@ -166,7 +159,6 @@ function checkStackTraces(
       name: 'No stack traces in errors',
       status: 'skip',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   for (const r of responses) {
@@ -182,7 +174,6 @@ function checkStackTraces(
           evidence: truncate(m[0], 200),
           remediation: REMEDIATION,
           endpoint,
-          duration_ms: Math.round(performance.now() - start),
         };
       }
     }
@@ -193,7 +184,6 @@ function checkStackTraces(
     name: 'No stack traces in errors',
     status: 'pass',
     endpoint,
-    duration_ms: Math.round(performance.now() - start),
   };
 }
 
@@ -201,7 +191,6 @@ function checkVersionStrings(
   responses: CollectedResponse[],
   endpoint: string,
 ): ProbeResult {
-  const start = performance.now();
   if (responses.every(r => !r.reachable)) {
     return {
       id: 'V7.4.2',
@@ -209,7 +198,6 @@ function checkVersionStrings(
       name: 'No version strings in errors',
       status: 'skip',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   for (const r of responses) {
@@ -225,7 +213,6 @@ function checkVersionStrings(
           evidence: truncate(r.body.slice(idx, idx + 60), 200),
           remediation: REMEDIATION,
           endpoint,
-          duration_ms: Math.round(performance.now() - start),
         };
       }
     }
@@ -236,7 +223,6 @@ function checkVersionStrings(
     name: 'No version strings in errors',
     status: 'pass',
     endpoint,
-    duration_ms: Math.round(performance.now() - start),
   };
 }
 
@@ -244,7 +230,6 @@ function checkInternalPaths(
   responses: CollectedResponse[],
   endpoint: string,
 ): ProbeResult {
-  const start = performance.now();
   if (responses.every(r => !r.reachable)) {
     return {
       id: 'V7.4.3',
@@ -252,7 +237,6 @@ function checkInternalPaths(
       name: 'No internal paths in errors',
       status: 'skip',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   for (const r of responses) {
@@ -271,7 +255,6 @@ function checkInternalPaths(
           evidence: truncate(r.body.slice(ctxStart, ctxEnd), 200),
           remediation: REMEDIATION,
           endpoint,
-          duration_ms: Math.round(performance.now() - start),
         };
       }
     }
@@ -282,7 +265,6 @@ function checkInternalPaths(
     name: 'No internal paths in errors',
     status: 'pass',
     endpoint,
-    duration_ms: Math.round(performance.now() - start),
   };
 }
 
@@ -290,7 +272,6 @@ function checkDatabaseErrors(
   responses: CollectedResponse[],
   endpoint: string,
 ): ProbeResult {
-  const start = performance.now();
   if (responses.every(r => !r.reachable)) {
     return {
       id: 'V7.4.4',
@@ -298,14 +279,13 @@ function checkDatabaseErrors(
       name: 'No database errors in responses',
       status: 'skip',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   for (const r of responses) {
     if (!r.reachable) continue;
     // Check for DB error string literals
     for (const ds of DB_ERROR_STRINGS) {
-      const idx = r.body.indexOf(ds);
+      const idx = r.body.toLowerCase().indexOf(ds.toLowerCase());
       if (idx !== -1) {
         const ctxStart = Math.max(0, idx - 20);
         const ctxEnd = Math.min(r.body.length, idx + ds.length + 60);
@@ -317,7 +297,6 @@ function checkDatabaseErrors(
           evidence: truncate(r.body.slice(ctxStart, ctxEnd), 200),
           remediation: REMEDIATION,
           endpoint,
-          duration_ms: Math.round(performance.now() - start),
         };
       }
     }
@@ -332,7 +311,6 @@ function checkDatabaseErrors(
         evidence: truncate(sqlMatch[0], 200),
         remediation: REMEDIATION,
         endpoint,
-        duration_ms: Math.round(performance.now() - start),
       };
     }
   }
@@ -342,7 +320,6 @@ function checkDatabaseErrors(
     name: 'No database errors in responses',
     status: 'pass',
     endpoint,
-    duration_ms: Math.round(performance.now() - start),
   };
 }
 
@@ -350,7 +327,6 @@ function checkAuthDetails(
   responses: CollectedResponse[],
   endpoint: string,
 ): ProbeResult {
-  const start = performance.now();
   // Only relevant for 401/403 responses
   const authResponses = responses.filter(
     r => r.reachable && (r.status === 401 || r.status === 403),
@@ -362,7 +338,6 @@ function checkAuthDetails(
       name: 'No detailed auth error messages',
       status: 'skip',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   // If no 401/403 responses, nothing auth-specific to check → pass
@@ -373,7 +348,6 @@ function checkAuthDetails(
       name: 'No detailed auth error messages',
       status: 'pass',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   for (const r of authResponses) {
@@ -388,7 +362,6 @@ function checkAuthDetails(
           evidence: truncate(m[0], 200),
           remediation: REMEDIATION,
           endpoint,
-          duration_ms: Math.round(performance.now() - start),
         };
       }
     }
@@ -399,7 +372,6 @@ function checkAuthDetails(
     name: 'No detailed auth error messages',
     status: 'pass',
     endpoint,
-    duration_ms: Math.round(performance.now() - start),
   };
 }
 
@@ -407,7 +379,6 @@ function check500GenericBody(
   responses: CollectedResponse[],
   endpoint: string,
 ): ProbeResult {
-  const start = performance.now();
   if (responses.every(r => !r.reachable)) {
     return {
       id: 'V7.4.6',
@@ -415,7 +386,6 @@ function check500GenericBody(
       name: 'Server errors use short generic body',
       status: 'skip',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   const serverErrors = responses.filter(r => r.reachable && r.status >= 500);
@@ -426,7 +396,6 @@ function check500GenericBody(
       name: 'Server errors use short generic body',
       status: 'pass',
       endpoint,
-      duration_ms: Math.round(performance.now() - start),
     };
   }
   for (const r of serverErrors) {
@@ -440,7 +409,6 @@ function check500GenericBody(
         evidence: `Response body too long (${r.body.length} chars, status ${r.status})`,
         remediation: REMEDIATION,
         endpoint,
-        duration_ms: Math.round(performance.now() - start),
       };
     }
     // Check for exception class names
@@ -454,7 +422,6 @@ function check500GenericBody(
         evidence: `Exception class leaked: ${exMatch[0]} (status ${r.status})`,
         remediation: REMEDIATION,
         endpoint,
-        duration_ms: Math.round(performance.now() - start),
       };
     }
   }
@@ -464,7 +431,6 @@ function check500GenericBody(
     name: 'Server errors use short generic body',
     status: 'pass',
     endpoint,
-    duration_ms: Math.round(performance.now() - start),
   };
 }
 
@@ -480,16 +446,25 @@ export async function probeErrors(
   const results: ProbeResult[] = [];
 
   for (const endpoint of endpoints) {
+    const start = performance.now();
     const responses = await collectResponses(endpoint, timeoutMs);
+    const duration_ms = Math.round(performance.now() - start);
 
-    results.push(
+    const checks = [
       checkStackTraces(responses, endpoint),
       checkVersionStrings(responses, endpoint),
       checkInternalPaths(responses, endpoint),
       checkDatabaseErrors(responses, endpoint),
       checkAuthDetails(responses, endpoint),
       check500GenericBody(responses, endpoint),
-    );
+    ];
+
+    // Stamp each check with the real HTTP round-trip time
+    for (const check of checks) {
+      check.duration_ms = duration_ms;
+    }
+
+    results.push(...checks);
   }
 
   return results;

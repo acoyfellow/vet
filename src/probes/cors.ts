@@ -1,6 +1,7 @@
 // vet – CORS validation probe (ASVS V9.4.x)
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
+import { safeFetch } from '../utils.ts';
 
 const REMEDIATION =
   'Configure CORS to only allow trusted origins. Never reflect arbitrary Origin headers.';
@@ -19,19 +20,12 @@ export async function probeCors(
     let evilDuration: number;
     {
       const t0 = performance.now();
-      try {
-        const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), timeout);
-        const res = await fetch(endpoint, {
-          method: 'GET',
-          headers: { Origin: 'https://evil.com' },
-          signal: ac.signal,
-        });
-        clearTimeout(timer);
-        evilHeaders = res.headers;
-      } catch {
-        // skip this endpoint entirely on network error
-      }
+      const res = await safeFetch(endpoint, {
+        method: 'GET',
+        headers: { Origin: 'https://evil.com' },
+        timeout,
+      });
+      if (res) evilHeaders = res.headers;
       evilDuration = Math.round(performance.now() - t0);
     }
 
@@ -55,9 +49,13 @@ export async function probeCors(
       let status: ProbeResult['status'];
       let evidence: string;
 
-      if (acao === 'https://evil.com') {
+      const acac = evilHeaders.get('access-control-allow-credentials');
+      if (acao === 'https://evil.com' && acac?.toLowerCase() === 'true') {
         status = 'fail';
-        evidence = `ACAO reflects evil origin: ${acao}`;
+        evidence = `ACAO reflects evil origin: ${acao} with credentials allowed`;
+      } else if (acao === 'https://evil.com') {
+        status = 'warn';
+        evidence = `ACAO reflects evil origin: ${acao} (no credentials — lower risk)`;
       } else if (acao === '*') {
         status = 'warn';
         evidence = `ACAO is wildcard (*). Acceptable for public APIs, risky for auth endpoints.`;
@@ -84,16 +82,13 @@ export async function probeCors(
       let status: ProbeResult['status'] = 'skip';
       let evidence = 'Endpoint unreachable';
 
-      try {
-        const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), timeout);
-        const res = await fetch(endpoint, {
-          method: 'GET',
-          headers: { Origin: 'null' },
-          signal: ac.signal,
-        });
-        clearTimeout(timer);
+      const res = await safeFetch(endpoint, {
+        method: 'GET',
+        headers: { Origin: 'null' },
+        timeout,
+      });
 
+      if (res) {
         const nullAcao = res.headers.get('access-control-allow-origin');
         if (nullAcao === 'null') {
           status = 'fail';
@@ -104,8 +99,6 @@ export async function probeCors(
             ? `ACAO: ${nullAcao} (null not reflected)`
             : 'No ACAO header returned';
         }
-      } catch {
-        // keep skip status
       }
 
       const duration_ms = Math.round(performance.now() - t0);
@@ -157,19 +150,16 @@ export async function probeCors(
       let status: ProbeResult['status'] = 'skip';
       let evidence = 'Endpoint unreachable';
 
-      try {
-        const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), timeout);
-        const res = await fetch(endpoint, {
-          method: 'OPTIONS',
-          headers: {
-            Origin: 'https://evil.com',
-            'Access-Control-Request-Method': 'DELETE',
-          },
-          signal: ac.signal,
-        });
-        clearTimeout(timer);
+      const res = await safeFetch(endpoint, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://evil.com',
+          'Access-Control-Request-Method': 'DELETE',
+        },
+        timeout,
+      });
 
+      if (res) {
         const acam = res.headers.get('access-control-allow-methods');
         const preflightAcao = res.headers.get('access-control-allow-origin');
 
@@ -185,8 +175,6 @@ export async function probeCors(
             ? `ACAM: ${acam} (DELETE not allowed)`
             : `ACAO present (${preflightAcao}) but no ACAM header`;
         }
-      } catch {
-        // keep skip status
       }
 
       const duration_ms = Math.round(performance.now() - t0);

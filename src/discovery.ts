@@ -34,7 +34,7 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
         redirect: 'manual',
       });
       clearTimeout(timer);
-      if (res.status < 404 || res.status === 405) {
+      if ((res.status >= 200 && res.status < 400) || res.status === 405) {
         found.add(url.replace(/\/$/, ''));
       }
     } catch {

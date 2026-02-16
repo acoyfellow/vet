@@ -1,6 +1,7 @@
 // vet – Security headers probe (ASVS V9.1.x)
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
+import { safeFetch } from '../utils.ts';
 
 const ALLOWED_REFERRER_POLICIES = new Set([
   'strict-origin-when-cross-origin',
@@ -22,29 +23,23 @@ export async function probeHeaders(
 
   for (const endpoint of endpoints) {
     const t0 = performance.now();
-    let headers: Headers;
+    const res = await safeFetch(endpoint, { method: 'GET', timeout });
 
-    try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), timeout);
-      const res = await fetch(endpoint, { method: 'GET', signal: ac.signal });
-      clearTimeout(timer);
-      headers = res.headers;
-    } catch (err) {
+    if (!res) {
       const duration_ms = Math.round(performance.now() - t0);
-      const message =
-        err instanceof Error ? err.message : String(err);
       results.push({
         id: 'V9.1.1',
         category: 'security_headers',
         name: 'Endpoint unreachable',
         status: 'skip',
-        evidence: message,
+        evidence: 'Endpoint unreachable',
         endpoint,
         duration_ms,
       });
       continue;
     }
+
+    const headers = res.headers;
 
     const duration_ms = Math.round(performance.now() - t0);
 

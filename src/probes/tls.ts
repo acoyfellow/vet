@@ -1,6 +1,7 @@
 // vet – TLS/SSL probe (ASVS V9.3.x)
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
+import { safeFetch, safeFetchDetailed } from '../utils.ts';
 
 const MIXED_CONTENT_RE = /(?:src|href|action)=["']http:\/\//gi;
 const MIN_HSTS_MAX_AGE = 31_536_000; // 1 year in seconds
@@ -56,12 +57,9 @@ export async function probeTls(
       ? rootUrl
       : `https://${url.host}/`;
 
-    try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), timeout);
-      await fetch(httpsUrl, { method: 'HEAD', signal: ac.signal });
-      clearTimeout(timer);
+    const certResult = await safeFetchDetailed(httpsUrl, { method: 'HEAD', timeout });
 
+    if (certResult.response) {
       results.push({
         id: 'V9.3.2',
         category: 'tls_ssl',
@@ -71,16 +69,15 @@ export async function probeTls(
         endpoint: httpsUrl,
         duration_ms: Math.round(performance.now() - t0),
       });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+    } else {
       const isCertError =
-        /cert|ssl|tls|self.signed|unable to verify|expired/i.test(message);
+        /cert|ssl|tls|self.signed|unable to verify|expired/i.test(certResult.error);
       results.push({
         id: 'V9.3.2',
         category: 'tls_ssl',
         name: 'TLS certificate valid',
         status: isCertError ? 'fail' : 'skip',
-        evidence: message,
+        evidence: certResult.error,
         remediation: isCertError
           ? 'Install a valid TLS certificate from a trusted CA. Ensure it is not expired or self-signed.'
           : undefined,
@@ -97,13 +94,20 @@ export async function probeTls(
       ? rootUrl
       : `https://${url.host}/`;
 
-    try {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), timeout);
-      const res = await fetch(httpsUrl, { method: 'HEAD', signal: ac.signal });
-      clearTimeout(timer);
+    const hstsRes = await safeFetch(httpsUrl, { method: 'HEAD', timeout });
 
-      const hsts = res.headers.get('strict-transport-security');
+    if (!hstsRes) {
+      results.push({
+        id: 'V9.3.3',
+        category: 'tls_ssl',
+        name: 'HSTS enforced',
+        status: 'skip',
+        evidence: 'Endpoint unreachable',
+        endpoint: httpsUrl,
+        duration_ms: Math.round(performance.now() - t0),
+      });
+    } else {
+      const hsts = hstsRes.headers.get('strict-transport-security');
       if (!hsts) {
         results.push({
           id: 'V9.3.3',
@@ -133,17 +137,6 @@ export async function probeTls(
           duration_ms: Math.round(performance.now() - t0),
         });
       }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      results.push({
-        id: 'V9.3.3',
-        category: 'tls_ssl',
-        name: 'HSTS enforced',
-        status: 'skip',
-        evidence: message,
-        endpoint: httpsUrl,
-        duration_ms: Math.round(performance.now() - t0),
-      });
     }
   }
 
@@ -162,13 +155,20 @@ export async function probeTls(
         duration_ms: Math.round(performance.now() - t0),
       });
     } else {
-      try {
-        const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), timeout);
-        const res = await fetch(rootUrl, { method: 'GET', signal: ac.signal });
-        clearTimeout(timer);
+      const mixedRes = await safeFetch(rootUrl, { method: 'GET', timeout });
 
-        const contentType = res.headers.get('content-type') ?? '';
+      if (!mixedRes) {
+        results.push({
+          id: 'V9.3.4',
+          category: 'tls_ssl',
+          name: 'No mixed content indicators',
+          status: 'skip',
+          evidence: 'Endpoint unreachable',
+          endpoint: rootUrl,
+          duration_ms: Math.round(performance.now() - t0),
+        });
+      } else {
+        const contentType = mixedRes.headers.get('content-type') ?? '';
         if (!contentType.includes('text/html')) {
           results.push({
             id: 'V9.3.4',
@@ -180,7 +180,7 @@ export async function probeTls(
             duration_ms: Math.round(performance.now() - t0),
           });
         } else {
-          const body = await res.text();
+          const body = await mixedRes.text();
           const matches = body.match(MIXED_CONTENT_RE);
           const ok = !matches || matches.length === 0;
           results.push({
@@ -198,17 +198,6 @@ export async function probeTls(
             duration_ms: Math.round(performance.now() - t0),
           });
         }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        results.push({
-          id: 'V9.3.4',
-          category: 'tls_ssl',
-          name: 'No mixed content indicators',
-          status: 'skip',
-          evidence: message,
-          endpoint: rootUrl,
-          duration_ms: Math.round(performance.now() - t0),
-        });
       }
     }
   }
@@ -229,19 +218,11 @@ export async function probeTls(
       });
     } else {
       const httpUrl = `http://${url.host}/`;
+      const redirectResult = await safeFetchDetailed(httpUrl, { method: 'HEAD', timeout });
 
-      try {
-        const ac = new AbortController();
-        const timer = setTimeout(() => ac.abort(), timeout);
-        const res = await fetch(httpUrl, {
-          method: 'HEAD',
-          redirect: 'manual',
-          signal: ac.signal,
-        });
-        clearTimeout(timer);
-
-        const status = res.status;
-        const location = res.headers.get('location') ?? '';
+      if (redirectResult.response) {
+        const status = redirectResult.response.status;
+        const location = redirectResult.response.headers.get('location') ?? '';
         const redirectsToHttps =
           (status === 301 || status === 302 || status === 307 || status === 308) &&
           location.startsWith('https://');
@@ -271,10 +252,9 @@ export async function probeTls(
             duration_ms: Math.round(performance.now() - t0),
           });
         }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
+      } else {
         // Connection refused on port 80 is actually fine — means HTTP isn't served
-        const connRefused = /connect|refused|ECONNREFUSED|ENOTFOUND/i.test(message);
+        const connRefused = /connect|refused|ECONNREFUSED|ENOTFOUND/i.test(redirectResult.error);
         results.push({
           id: 'V9.3.5',
           category: 'tls_ssl',
@@ -282,7 +262,7 @@ export async function probeTls(
           status: connRefused ? 'pass' : 'skip',
           evidence: connRefused
             ? 'HTTP port not open (no plaintext HTTP served)'
-            : message,
+            : redirectResult.error,
           endpoint: `http://${url.host}/`,
           duration_ms: Math.round(performance.now() - t0),
         });

@@ -1,6 +1,7 @@
 // vet – Input validation / injection probe (ASVS V5.x)
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
+import { safeFetch } from '../utils.ts';
 
 // ── Payloads ─────────────────────────────────────────────────────────────────
 
@@ -26,14 +27,25 @@ const PATH_TRAVERSAL_PAYLOADS = [
 // ── Detection patterns ───────────────────────────────────────────────────────
 
 const SQL_ERROR_PATTERNS = [
-  /SQL/i,
-  /mysql/i,
-  /syntax error/i,
-  /ORA-/,
-  /SQLSTATE/,
-  /sqlite/i,
-  /postgresql/i,
+  /SQL syntax/i,
+  /SQL error/i,
+  /unclosed quotation mark after the character string/i,
+  /quoted string not properly terminated/i,
+  /mysql_fetch/i,
+  /MySqlException/i,
+  /You have an error in your SQL/i,
+  /syntax error at or near/i,
+  /unterminated string literal/i,
+  /ORA-\d{4,}/,
+  /SQLSTATE\[/,
+  /SQLite3::query/i,
+  /SQLiteException/i,
+  /pg_query/i,
+  /PSQLException/i,
   /unexpected end of SQL/i,
+  /ODBC SQL Server Driver/i,
+  /Microsoft OLE DB Provider/i,
+  /supplied argument is not a valid MySQL/i,
 ];
 
 const FILE_CONTENT_PATTERNS = [
@@ -54,21 +66,7 @@ function matchesAny(body: string, patterns: RegExp[]): RegExp | undefined {
   return patterns.find((p) => p.test(body));
 }
 
-async function safeFetch(
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response | null> {
-  try {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), timeoutMs);
-    const res = await fetch(url, { ...init, signal: ac.signal });
-    clearTimeout(timer);
-    return res;
-  } catch {
-    return null;
-  }
-}
+
 
 async function bodyText(res: Response): Promise<string> {
   try {
@@ -91,7 +89,7 @@ async function probeSqlInjection(
   for (const payload of SQL_PAYLOADS) {
     // GET with query param
     const getUrl = `${endpoint}${endpoint.includes('?') ? '&' : '?'}id=${encodeURIComponent(payload)}`;
-    const getRes = await safeFetch(getUrl, { method: 'GET' }, timeout);
+    const getRes = await safeFetch(getUrl, { method: 'GET', timeout });
     if (getRes) {
       anyResponse = true;
       const text = await bodyText(getRes);
@@ -109,8 +107,8 @@ async function probeSqlInjection(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ input: payload }),
+        timeout,
       },
-      timeout,
     );
     if (postRes) {
       anyResponse = true;
@@ -174,7 +172,7 @@ async function probeXss(
 
   for (const payload of XSS_PAYLOADS) {
     const getUrl = `${endpoint}${endpoint.includes('?') ? '&' : '?'}q=${encodeURIComponent(payload)}`;
-    const res = await safeFetch(getUrl, { method: 'GET' }, timeout);
+    const res = await safeFetch(getUrl, { method: 'GET', timeout });
     if (!res) continue;
     anyResponse = true;
 
@@ -240,7 +238,7 @@ async function probePathTraversal(
   for (const payload of PATH_TRAVERSAL_PAYLOADS) {
     // As query param
     const paramUrl = `${endpoint}${endpoint.includes('?') ? '&' : '?'}file=${encodeURIComponent(payload)}`;
-    const paramRes = await safeFetch(paramUrl, { method: 'GET' }, timeout);
+    const paramRes = await safeFetch(paramUrl, { method: 'GET', timeout });
     if (paramRes) {
       anyResponse = true;
       const text = await bodyText(paramRes);
@@ -254,7 +252,7 @@ async function probePathTraversal(
     // As URL path suffix
     const trailingSlash = endpoint.endsWith('/') ? '' : '/';
     const pathUrl = `${endpoint}${trailingSlash}${payload}`;
-    const pathRes = await safeFetch(pathUrl, { method: 'GET' }, timeout);
+    const pathRes = await safeFetch(pathUrl, { method: 'GET', timeout });
     if (pathRes) {
       anyResponse = true;
       const text = await bodyText(pathRes);
@@ -320,8 +318,8 @@ async function probeOversizedPayload(
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: bigBody,
+      timeout,
     },
-    timeout,
   );
 
   const duration_ms = Math.round(performance.now() - t0);
@@ -389,8 +387,8 @@ async function probeMalformedJson(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{ bad json !!',
+      timeout,
     },
-    timeout,
   );
 
   const duration_ms = Math.round(performance.now() - t0);
@@ -456,14 +454,16 @@ export async function probeInjection(
   const timeout = config.timeout ?? 10_000;
 
   for (const endpoint of endpoints) {
-    const probes = await Promise.all([
-      probeSqlInjection(endpoint, timeout),
-      probeXss(endpoint, timeout),
-      probePathTraversal(endpoint, timeout),
-      probeOversizedPayload(endpoint, timeout),
-      probeMalformedJson(endpoint, timeout),
-    ]);
-    results.push(...probes);
+    const probeFns = [
+      probeSqlInjection,
+      probeXss,
+      probePathTraversal,
+      probeOversizedPayload,
+      probeMalformedJson,
+    ];
+    for (const fn of probeFns) {
+      results.push(await fn(endpoint, timeout));
+    }
   }
 
   return results;
