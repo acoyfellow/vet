@@ -200,4 +200,11 @@ const cli = Command.run(command, {
   version: '0.1.0',
 });
 
-cli(process.argv).pipe(Effect.provide(NodeContext.layer), NodeRuntime.runMain);
+// Allow `vet https://example.com` as shorthand for `vet scan https://example.com`
+const args = [...process.argv];
+const firstNonFlag = args.slice(2).find((a) => !a.startsWith('-'));
+if (firstNonFlag && /^https?:\/\//i.test(firstNonFlag) && !args.includes('scan')) {
+  args.splice(2, 0, 'scan');
+}
+
+cli(args).pipe(Effect.provide(NodeContext.layer), NodeRuntime.runMain);

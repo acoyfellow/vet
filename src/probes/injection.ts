@@ -86,12 +86,14 @@ async function probeSqlInjection(
 ): Promise<ProbeResult> {
   const t0 = performance.now();
   let foundEvidence: string | undefined;
+  let anyResponse = false;
 
   for (const payload of SQL_PAYLOADS) {
     // GET with query param
     const getUrl = `${endpoint}${endpoint.includes('?') ? '&' : '?'}id=${encodeURIComponent(payload)}`;
     const getRes = await safeFetch(getUrl, { method: 'GET' }, timeout);
     if (getRes) {
+      anyResponse = true;
       const text = await bodyText(getRes);
       const match = matchesAny(text, SQL_ERROR_PATTERNS);
       if (match) {
@@ -111,6 +113,7 @@ async function probeSqlInjection(
       timeout,
     );
     if (postRes) {
+      anyResponse = true;
       const text = await bodyText(postRes);
       const match = matchesAny(text, SQL_ERROR_PATTERNS);
       if (match) {
@@ -136,6 +139,18 @@ async function probeSqlInjection(
     };
   }
 
+  if (!anyResponse) {
+    return {
+      id: 'V5.3.4',
+      category: 'input_validation',
+      name: 'SQL injection protection',
+      status: 'skip',
+      evidence: 'Endpoint unreachable — no responses received',
+      endpoint,
+      duration_ms,
+    };
+  }
+
   return {
     id: 'V5.3.4',
     category: 'input_validation',
@@ -155,11 +170,13 @@ async function probeXss(
 ): Promise<ProbeResult> {
   const t0 = performance.now();
   let foundEvidence: string | undefined;
+  let anyResponse = false;
 
   for (const payload of XSS_PAYLOADS) {
     const getUrl = `${endpoint}${endpoint.includes('?') ? '&' : '?'}q=${encodeURIComponent(payload)}`;
     const res = await safeFetch(getUrl, { method: 'GET' }, timeout);
     if (!res) continue;
+    anyResponse = true;
 
     const ct = res.headers.get('content-type') ?? '';
     if (!ct.includes('text/html')) continue;
@@ -187,6 +204,18 @@ async function probeXss(
     };
   }
 
+  if (!anyResponse) {
+    return {
+      id: 'V5.3.3',
+      category: 'input_validation',
+      name: 'XSS protection (reflected)',
+      status: 'skip',
+      evidence: 'Endpoint unreachable — no responses received',
+      endpoint,
+      duration_ms,
+    };
+  }
+
   return {
     id: 'V5.3.3',
     category: 'input_validation',
@@ -206,12 +235,14 @@ async function probePathTraversal(
 ): Promise<ProbeResult> {
   const t0 = performance.now();
   let foundEvidence: string | undefined;
+  let anyResponse = false;
 
   for (const payload of PATH_TRAVERSAL_PAYLOADS) {
     // As query param
     const paramUrl = `${endpoint}${endpoint.includes('?') ? '&' : '?'}file=${encodeURIComponent(payload)}`;
     const paramRes = await safeFetch(paramUrl, { method: 'GET' }, timeout);
     if (paramRes) {
+      anyResponse = true;
       const text = await bodyText(paramRes);
       const match = matchesAny(text, FILE_CONTENT_PATTERNS);
       if (match) {
@@ -225,6 +256,7 @@ async function probePathTraversal(
     const pathUrl = `${endpoint}${trailingSlash}${payload}`;
     const pathRes = await safeFetch(pathUrl, { method: 'GET' }, timeout);
     if (pathRes) {
+      anyResponse = true;
       const text = await bodyText(pathRes);
       const match = matchesAny(text, FILE_CONTENT_PATTERNS);
       if (match) {
@@ -245,6 +277,18 @@ async function probePathTraversal(
       evidence: truncate(foundEvidence),
       remediation:
         'Validate and canonicalise file paths server-side. Use an allow-list of permitted files or directories. Never pass user input directly to filesystem APIs.',
+      endpoint,
+      duration_ms,
+    };
+  }
+
+  if (!anyResponse) {
+    return {
+      id: 'V5.3.8',
+      category: 'input_validation',
+      name: 'Path traversal protection',
+      status: 'skip',
+      evidence: 'Endpoint unreachable — no responses received',
       endpoint,
       duration_ms,
     };
