@@ -11,6 +11,7 @@ export async function probeTls(
   config: ScanConfig,
   endpoints: string[],
 ): Promise<ProbeResult[]> {
+  try {
   const results: ProbeResult[] = [];
   const timeout = config.timeout ?? 10_000;
   const target = config.target;
@@ -202,6 +203,110 @@ export async function probeTls(
     }
   }
 
+  // ── V9.3.6  TLS 1.0 rejected ─────────────────────────────────────────
+  {
+    const t0 = performance.now();
+    if (url.protocol !== 'https:') {
+      results.push({
+        id: 'V9.3.6',
+        category: 'tls_ssl',
+        name: 'TLS 1.0 rejected',
+        status: 'skip',
+        evidence: 'Target is not HTTPS',
+        endpoint: target,
+        duration_ms: Math.round(performance.now() - t0),
+      });
+    } else {
+      try {
+        const proc = Bun.spawn(
+          ['timeout', '5', 'openssl', 's_client', '-connect', `${url.hostname}:443`, '-tls1'],
+          { stdin: new Blob(['']), stdout: 'pipe', stderr: 'pipe' },
+        );
+        const exitCode = await proc.exited;
+        const stdout = await new Response(proc.stdout).text();
+        const stderr = await new Response(proc.stderr).text();
+        const output = stdout + stderr;
+        const connected = exitCode === 0 && /CONNECTED/.test(output) && !/error|alert/i.test(output);
+        results.push({
+          id: 'V9.3.6',
+          category: 'tls_ssl',
+          name: 'TLS 1.0 rejected',
+          status: connected ? 'fail' : 'pass',
+          evidence: connected
+            ? 'Server accepted a TLS 1.0 connection'
+            : 'Server rejected TLS 1.0 connection',
+          remediation: connected
+            ? 'Disable TLS 1.0 on the server. Only TLS 1.2+ should be supported.'
+            : undefined,
+          endpoint: target,
+          duration_ms: Math.round(performance.now() - t0),
+        });
+      } catch {
+        results.push({
+          id: 'V9.3.6',
+          category: 'tls_ssl',
+          name: 'TLS 1.0 rejected',
+          status: 'skip',
+          evidence: 'openssl not available or command failed',
+          endpoint: target,
+          duration_ms: Math.round(performance.now() - t0),
+        });
+      }
+    }
+  }
+
+  // ── V9.3.7  TLS 1.1 rejected ─────────────────────────────────────────
+  {
+    const t0 = performance.now();
+    if (url.protocol !== 'https:') {
+      results.push({
+        id: 'V9.3.7',
+        category: 'tls_ssl',
+        name: 'TLS 1.1 rejected',
+        status: 'skip',
+        evidence: 'Target is not HTTPS',
+        endpoint: target,
+        duration_ms: Math.round(performance.now() - t0),
+      });
+    } else {
+      try {
+        const proc = Bun.spawn(
+          ['timeout', '5', 'openssl', 's_client', '-connect', `${url.hostname}:443`, '-tls1_1'],
+          { stdin: new Blob(['']), stdout: 'pipe', stderr: 'pipe' },
+        );
+        const exitCode = await proc.exited;
+        const stdout = await new Response(proc.stdout).text();
+        const stderr = await new Response(proc.stderr).text();
+        const output = stdout + stderr;
+        const connected = exitCode === 0 && /CONNECTED/.test(output) && !/error|alert/i.test(output);
+        results.push({
+          id: 'V9.3.7',
+          category: 'tls_ssl',
+          name: 'TLS 1.1 rejected',
+          status: connected ? 'fail' : 'pass',
+          evidence: connected
+            ? 'Server accepted a TLS 1.1 connection'
+            : 'Server rejected TLS 1.1 connection',
+          remediation: connected
+            ? 'Disable TLS 1.1 on the server. Only TLS 1.2+ should be supported.'
+            : undefined,
+          endpoint: target,
+          duration_ms: Math.round(performance.now() - t0),
+        });
+      } catch {
+        results.push({
+          id: 'V9.3.7',
+          category: 'tls_ssl',
+          name: 'TLS 1.1 rejected',
+          status: 'skip',
+          evidence: 'openssl not available or command failed',
+          endpoint: target,
+          duration_ms: Math.round(performance.now() - t0),
+        });
+      }
+    }
+  }
+
   // ── V9.3.5  HTTP redirects to HTTPS ──────────────────────────────────
   {
     const t0 = performance.now();
@@ -271,4 +376,14 @@ export async function probeTls(
   }
 
   return results;
+  } catch (err) {
+    return [{
+      id: 'V9.3.0',
+      category: 'tls_ssl',
+      name: 'TLS/SSL probe error',
+      status: 'skip',
+      evidence: err instanceof Error ? err.message : String(err),
+      endpoint: config.target,
+    }];
+  }
 }

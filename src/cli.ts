@@ -33,9 +33,9 @@ const verbose = Options.boolean('verbose').pipe(
   Options.withDefault(false)
 );
 
-const format = Options.text('format').pipe(
+const format = Options.choice('format', ['json', 'summary']).pipe(
   Options.withDescription('Output format: json (default) or summary'),
-  Options.withDefault('json')
+  Options.withDefault('json' as const)
 );
 
 const timeout = Options.integer('timeout').pipe(
@@ -101,40 +101,33 @@ const scanCommand = Command.make(
 
       const report = scanResult.right;
 
-      {
-        if (args.format === 'summary') {
-          const envelope: Envelope = {
-            ok: true,
-            command: 'scan',
-            result: report,
-            next_actions: buildNextActions(config, report),
-          };
-          // Summary mode: still JSON but trimmed
-          const summary = {
-            ok: true,
-            command: 'scan',
-            result: {
-              target: report.target,
-              scanned_at: report.scanned_at,
-              duration_ms: report.duration_ms,
-              summary: report.summary,
-              endpoints_scanned: report.endpoints_scanned,
-              category_statuses: Object.fromEntries(
-                Object.entries(report.categories).map(([k, v]) => [k, v.status])
-              ),
-            },
-            next_actions: envelope.next_actions,
-          };
-          yield* Console.log(JSON.stringify(summary, null, 2));
-        } else {
-          const envelope: Envelope = {
-            ok: true,
-            command: 'scan',
-            result: report,
-            next_actions: buildNextActions(config, report),
-          };
-          yield* Console.log(JSON.stringify(envelope, null, 2));
-        }
+      const nextActions = buildNextActions(config, report);
+
+      if (args.format === 'summary') {
+        const summary = {
+          ok: true as const,
+          command: 'scan',
+          result: {
+            target: report.target,
+            scanned_at: report.scanned_at,
+            duration_ms: report.duration_ms,
+            summary: report.summary,
+            endpoints_scanned: report.endpoints_scanned,
+            category_statuses: Object.fromEntries(
+              Object.entries(report.categories).map(([k, v]) => [k, v.status])
+            ),
+          },
+          next_actions: nextActions,
+        };
+        yield* Console.log(JSON.stringify(summary, null, 2));
+      } else {
+        const envelope: Envelope = {
+          ok: true,
+          command: 'scan',
+          result: report,
+          next_actions: nextActions,
+        };
+        yield* Console.log(JSON.stringify(envelope, null, 2));
       }
     })
 );

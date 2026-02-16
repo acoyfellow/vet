@@ -3,7 +3,7 @@
 // for leaked internals (stack traces, versions, paths, DB errors, auth details).
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
-import { safeFetch } from '../utils.ts';
+import { safeFetch, bodyText } from '../utils.ts';
 
 // ---------------------------------------------------------------------------
 // Detection patterns
@@ -101,7 +101,7 @@ async function collect(
 ): Promise<CollectedResponse> {
   const res = await safeFetch(url, { ...init, redirect: 'follow', timeout: timeoutMs });
   if (!res) return { body: '', status: 0, reachable: false };
-  const raw = await res.text();
+  const raw = await bodyText(res);
   return { body: truncate(raw, 2000), status: res.status, reachable: true };
 }
 
@@ -463,30 +463,41 @@ export async function probeErrors(
   config: ScanConfig,
   endpoints: string[],
 ): Promise<ProbeResult[]> {
-  const timeoutMs = config.timeout ?? 10_000;
-  const results: ProbeResult[] = [];
+  try {
+    const timeoutMs = config.timeout ?? 10_000;
+    const results: ProbeResult[] = [];
 
-  for (const endpoint of endpoints) {
-    const start = performance.now();
-    const responses = await collectResponses(endpoint, timeoutMs);
-    const duration_ms = Math.round(performance.now() - start);
+    for (const endpoint of endpoints) {
+      const start = performance.now();
+      const responses = await collectResponses(endpoint, timeoutMs);
+      const duration_ms = Math.round(performance.now() - start);
 
-    const checks = [
-      checkStackTraces(responses, endpoint),
-      checkVersionStrings(responses, endpoint),
-      checkInternalPaths(responses, endpoint),
-      checkDatabaseErrors(responses, endpoint),
-      checkAuthDetails(responses, endpoint),
-      check500GenericBody(responses, endpoint),
-    ];
+      const checks = [
+        checkStackTraces(responses, endpoint),
+        checkVersionStrings(responses, endpoint),
+        checkInternalPaths(responses, endpoint),
+        checkDatabaseErrors(responses, endpoint),
+        checkAuthDetails(responses, endpoint),
+        check500GenericBody(responses, endpoint),
+      ];
 
-    // Stamp each check with the real HTTP round-trip time
-    for (const check of checks) {
-      check.duration_ms = duration_ms;
+      // Stamp each check with the real HTTP round-trip time
+      for (const check of checks) {
+        check.duration_ms = duration_ms;
+      }
+
+      results.push(...checks);
     }
 
-    results.push(...checks);
+    return results;
+  } catch (err) {
+    return [{
+      id: 'V7.4.0',
+      category: 'error_disclosure',
+      name: 'Error disclosure probe error',
+      status: 'skip',
+      evidence: err instanceof Error ? err.message : String(err),
+      endpoint: endpoints[0] ?? config.target,
+    }];
   }
-
-  return results;
 }

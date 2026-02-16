@@ -18,6 +18,7 @@ export async function probeHeaders(
   config: ScanConfig,
   endpoints: string[],
 ): Promise<ProbeResult[]> {
+  try {
   const results: ProbeResult[] = [];
   const timeout = config.timeout ?? 10_000;
 
@@ -130,18 +131,24 @@ export async function probeHeaders(
         });
       } else {
         const hasUnsafeEval = val.includes("'unsafe-eval'");
-        const hasUnsafeInline = val.includes("'unsafe-inline'");
+        // Only flag unsafe-inline in script-src or default-src, not style-src
+        const directives = val.split(';').map(d => d.trim());
+        const hasUnsafeInlineInScript = directives.some(d => {
+          const lower = d.toLowerCase();
+          return (lower.startsWith('script-src') || lower.startsWith('default-src')) &&
+            lower.includes("'unsafe-inline'");
+        });
         const isApiRoute = /\/api\//.test(endpoint);
 
-        // unsafe-eval is always a fail; unsafe-inline is fail on API routes, warn on non-API routes
+        // unsafe-eval is always a fail; unsafe-inline in script-src is fail on API routes, warn otherwise
         let status: 'pass' | 'fail' | 'warn' = 'pass';
         let remediation: string | undefined;
-        if (hasUnsafeEval || (hasUnsafeInline && isApiRoute)) {
+        if (hasUnsafeEval || (hasUnsafeInlineInScript && isApiRoute)) {
           status = 'fail';
           remediation = hasUnsafeEval
             ? "Remove 'unsafe-eval' from Content-Security-Policy."
-            : "Remove 'unsafe-inline' from Content-Security-Policy on API routes.";
-        } else if (hasUnsafeInline) {
+            : "Remove 'unsafe-inline' from script-src / default-src in Content-Security-Policy on API routes.";
+        } else if (hasUnsafeInlineInScript) {
           status = 'warn';
           remediation =
             "Consider removing 'unsafe-inline' from script-src and using nonces or hashes instead.";
@@ -270,4 +277,14 @@ export async function probeHeaders(
   }
 
   return results;
+  } catch (err) {
+    return [{
+      id: 'V9.1.0',
+      category: 'security_headers',
+      name: 'Security headers probe error',
+      status: 'skip',
+      evidence: err instanceof Error ? err.message : String(err),
+      endpoint: endpoints[0] ?? config.target,
+    }];
+  }
 }

@@ -1,7 +1,7 @@
 // vet – HTTP method enforcement probe (ASVS V9.2.x)
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
-import { safeFetch } from '../utils.ts';
+import { safeFetch, bodyText } from '../utils.ts';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -23,7 +23,7 @@ async function timedFetch(
     timeout: timeoutMs,
   });
   if (!res) return null;
-  const body = await res.text();
+  const body = await bodyText(res);
   return { status: res.status, headers: res.headers, body };
 }
 
@@ -337,34 +337,45 @@ export async function probeMethods(
   config: ScanConfig,
   endpoints: string[],
 ): Promise<ProbeResult[]> {
-  const timeoutMs = config.timeout ?? 10_000;
-  const results: ProbeResult[] = [];
+  try {
+    const timeoutMs = config.timeout ?? 10_000;
+    const results: ProbeResult[] = [];
 
-  for (const endpoint of endpoints) {
-    // V9.2.1 — TRACE
-    const traceStart = performance.now();
-    const traceRes = await timedFetch(endpoint, 'TRACE', timeoutMs);
-    const traceDuration = Math.round(performance.now() - traceStart);
-    results.push(checkTrace(endpoint, traceRes, traceDuration));
+    for (const endpoint of endpoints) {
+      // V9.2.1 — TRACE
+      const traceStart = performance.now();
+      const traceRes = await timedFetch(endpoint, 'TRACE', timeoutMs);
+      const traceDuration = Math.round(performance.now() - traceStart);
+      results.push(checkTrace(endpoint, traceRes, traceDuration));
 
-    // V9.2.2 — TRACK
-    const trackStart = performance.now();
-    const trackRes = await timedFetch(endpoint, 'TRACK', timeoutMs);
-    const trackDuration = Math.round(performance.now() - trackStart);
-    results.push(await checkTrack(endpoint, trackRes, trackDuration, timeoutMs));
+      // V9.2.2 — TRACK
+      const trackStart = performance.now();
+      const trackRes = await timedFetch(endpoint, 'TRACK', timeoutMs);
+      const trackDuration = Math.round(performance.now() - trackStart);
+      results.push(await checkTrack(endpoint, trackRes, trackDuration, timeoutMs));
 
-    // V9.2.3 — PROPFIND (WebDAV method — clearly unsupported by normal HTTP APIs)
-    const propfindStart = performance.now();
-    const propfindRes = await timedFetch(endpoint, 'PROPFIND', timeoutMs);
-    const propfindDuration = Math.round(performance.now() - propfindStart);
-    results.push(checkUnsupportedMethod(endpoint, propfindRes, propfindDuration));
+      // V9.2.3 — PROPFIND (WebDAV method — clearly unsupported by normal HTTP APIs)
+      const propfindStart = performance.now();
+      const propfindRes = await timedFetch(endpoint, 'PROPFIND', timeoutMs);
+      const propfindDuration = Math.round(performance.now() - propfindStart);
+      results.push(checkUnsupportedMethod(endpoint, propfindRes, propfindDuration));
 
-    // V9.2.4 — OPTIONS
-    const optionsStart = performance.now();
-    const optionsRes = await timedFetch(endpoint, 'OPTIONS', timeoutMs);
-    const optionsDuration = Math.round(performance.now() - optionsStart);
-    results.push(checkOptions(endpoint, optionsRes, optionsDuration));
+      // V9.2.4 — OPTIONS
+      const optionsStart = performance.now();
+      const optionsRes = await timedFetch(endpoint, 'OPTIONS', timeoutMs);
+      const optionsDuration = Math.round(performance.now() - optionsStart);
+      results.push(checkOptions(endpoint, optionsRes, optionsDuration));
+    }
+
+    return results;
+  } catch (err) {
+    return [{
+      id: 'V9.2.0',
+      category: 'method_enforcement',
+      name: 'Method enforcement probe error',
+      status: 'skip',
+      evidence: err instanceof Error ? err.message : String(err),
+      endpoint: endpoints[0] ?? config.target,
+    }];
   }
-
-  return results;
 }

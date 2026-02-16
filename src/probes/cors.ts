@@ -11,6 +11,7 @@ export async function probeCors(
   config: ScanConfig,
   endpoints: string[],
 ): Promise<ProbeResult[]> {
+  try {
   const results: ProbeResult[] = [];
   const timeout = config.timeout ?? 10_000;
 
@@ -192,4 +193,14 @@ export async function probeCors(
   }
 
   return results;
+  } catch (err) {
+    return [{
+      id: 'V9.4.0',
+      category: 'cors',
+      name: 'CORS probe error',
+      status: 'skip',
+      evidence: err instanceof Error ? err.message : String(err),
+      endpoint: endpoints[0] ?? config.target,
+    }];
+  }
 }

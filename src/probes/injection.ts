@@ -1,7 +1,7 @@
 // vet – Input validation / injection probe (ASVS V5.x)
 
 import type { ProbeResult, ScanConfig } from '../types.ts';
-import { safeFetch } from '../utils.ts';
+import { safeFetch, bodyText } from '../utils.ts';
 
 // ── Payloads ─────────────────────────────────────────────────────────────────
 
@@ -77,14 +77,6 @@ function matchesAny(body: string, patterns: RegExp[]): RegExp | undefined {
 }
 
 
-
-async function bodyText(res: Response): Promise<string> {
-  try {
-    return await res.text();
-  } catch {
-    return '';
-  }
-}
 
 // ── SQL Injection (V5.3.4) ───────────────────────────────────────────────────
 
@@ -545,22 +537,33 @@ export async function probeInjection(
   config: ScanConfig,
   endpoints: string[],
 ): Promise<ProbeResult[]> {
-  const results: ProbeResult[] = [];
-  const timeout = config.timeout ?? 10_000;
+  try {
+    const results: ProbeResult[] = [];
+    const timeout = config.timeout ?? 10_000;
 
-  for (const endpoint of endpoints) {
-    const probeFns = [
-      probeSqlInjection,
-      probeXss,
-      probePathTraversal,
-      probeOversizedPayload,
-      probeMalformedJson,
-      probeNullByte,
-    ];
-    for (const fn of probeFns) {
-      results.push(await fn(endpoint, timeout));
+    for (const endpoint of endpoints) {
+      const probeFns = [
+        probeSqlInjection,
+        probeXss,
+        probePathTraversal,
+        probeOversizedPayload,
+        probeMalformedJson,
+        probeNullByte,
+      ];
+      for (const fn of probeFns) {
+        results.push(await fn(endpoint, timeout));
+      }
     }
-  }
 
-  return results;
+    return results;
+  } catch (err) {
+    return [{
+      id: 'V5.0.0',
+      category: 'input_validation',
+      name: 'Input validation probe error',
+      status: 'skip',
+      evidence: err instanceof Error ? err.message : String(err),
+      endpoint: endpoints[0] ?? config.target,
+    }];
+  }
 }

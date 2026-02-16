@@ -112,10 +112,18 @@ export async function scan(config: ScanConfig): Promise<ScanReport> {
     const cat = categories[result.category]!;
     cat.checks.push(result);
 
-    // Category status: fail > warn > pass
+    // Category status: fail > warn > skip > pass
     if (result.status === 'fail') {
       cat.status = 'fail';
     } else if (result.status === 'warn' && cat.status !== 'fail') {
+      cat.status = 'warn';
+    }
+  }
+
+  // If all checks in a category are 'skip', mark the category as 'warn'
+  // (a fully-skipped category shouldn't show as 'pass')
+  for (const cat of Object.values(categories)) {
+    if (cat.checks.length > 0 && cat.checks.every((c) => c.status === 'skip')) {
       cat.status = 'warn';
     }
   }

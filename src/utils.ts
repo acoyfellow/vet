@@ -39,3 +39,11 @@ export async function safeFetchDetailed(
     clearTimeout(timer);
   }
 }
+
+export async function bodyText(res: Response): Promise<string> {
+  try {
+    return await res.text();
+  } catch {
+    return '';
+  }
+}
