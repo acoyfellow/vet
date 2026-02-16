@@ -6,7 +6,7 @@ export async function safeFetch(
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeout);
   try {
-    return await fetch(url, { ...fetchInit, signal: ac.signal, redirect: 'manual' });
+    return await fetch(url, { redirect: 'manual', ...fetchInit, signal: ac.signal });
   } catch {
     return null;
   } finally {
@@ -31,7 +31,7 @@ export async function safeFetchDetailed(
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeout);
   try {
-    const response = await fetch(url, { ...fetchInit, signal: ac.signal, redirect: 'manual' });
+    const response = await fetch(url, { redirect: 'manual', ...fetchInit, signal: ac.signal });
     return { response, error: null };
   } catch (err) {
     return { response: null, error: err instanceof Error ? err.message : String(err) };

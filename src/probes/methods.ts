@@ -201,7 +201,7 @@ async function checkTrack(
   };
 }
 
-function checkPatch(
+function checkUnsupportedMethod(
   endpoint: string,
   res: { status: number; headers: Headers } | null,
   durationMs: number,
@@ -212,7 +212,7 @@ function checkPatch(
       category: 'method_enforcement',
       name: 'Unsupported methods return 405',
       status: 'skip',
-      evidence: 'Endpoint unreachable',
+      evidence: 'PROPFIND — Endpoint unreachable',
       remediation: 'Ensure the endpoint is accessible, then re-run the scan.',
       endpoint,
       duration_ms: durationMs,
@@ -225,7 +225,7 @@ function checkPatch(
       category: 'method_enforcement',
       name: 'Unsupported methods return 405',
       status: 'pass',
-      evidence: `HTTP ${res.status}`,
+      evidence: `PROPFIND → HTTP ${res.status}`,
       endpoint,
       duration_ms: durationMs,
     };
@@ -237,7 +237,7 @@ function checkPatch(
       category: 'method_enforcement',
       name: 'Unsupported methods return 405',
       status: 'warn',
-      evidence: `HTTP ${res.status}`,
+      evidence: `PROPFIND → HTTP ${res.status}`,
       remediation:
         'Return 405 Method Not Allowed for HTTP methods that the endpoint does not support. Configure the router/framework to reject unhandled verbs explicitly.',
       endpoint,
@@ -251,7 +251,7 @@ function checkPatch(
     category: 'method_enforcement',
     name: 'Unsupported methods return 405',
     status: 'pass',
-    evidence: `HTTP ${res.status}`,
+    evidence: `PROPFIND → HTTP ${res.status}`,
     endpoint,
     duration_ms: durationMs,
   };
@@ -353,11 +353,11 @@ export async function probeMethods(
     const trackDuration = Math.round(performance.now() - trackStart);
     results.push(await checkTrack(endpoint, trackRes, trackDuration, timeoutMs));
 
-    // V9.2.3 — PATCH (as likely unsupported method for GET endpoints)
-    const patchStart = performance.now();
-    const patchRes = await timedFetch(endpoint, 'PATCH', timeoutMs);
-    const patchDuration = Math.round(performance.now() - patchStart);
-    results.push(checkPatch(endpoint, patchRes, patchDuration));
+    // V9.2.3 — PROPFIND (WebDAV method — clearly unsupported by normal HTTP APIs)
+    const propfindStart = performance.now();
+    const propfindRes = await timedFetch(endpoint, 'PROPFIND', timeoutMs);
+    const propfindDuration = Math.round(performance.now() - propfindStart);
+    results.push(checkUnsupportedMethod(endpoint, propfindRes, propfindDuration));
 
     // V9.2.4 — OPTIONS
     const optionsStart = performance.now();

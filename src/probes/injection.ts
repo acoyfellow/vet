@@ -24,6 +24,12 @@ const PATH_TRAVERSAL_PAYLOADS = [
   '....//....//etc/passwd',
 ];
 
+const NULL_BYTE_PAYLOADS = [
+  'test\x00value',
+  'admin\x00',
+  'file.txt\x00.jpg',
+];
+
 // ── Detection patterns ───────────────────────────────────────────────────────
 
 const SQL_ERROR_PATTERNS = [
@@ -445,6 +451,91 @@ async function probeMalformedJson(
 
 // ── Public entry point ───────────────────────────────────────────────────────
 
+// ── Null Byte Injection (V5.3.10) ────────────────────────────────────────────
+
+async function probeNullByte(
+  endpoint: string,
+  timeout: number,
+): Promise<ProbeResult> {
+  const t0 = performance.now();
+  let foundEvidence: string | undefined;
+  let anyResponse = false;
+
+  for (const payload of NULL_BYTE_PAYLOADS) {
+    // GET with query param containing null byte
+    const getUrl = `${endpoint}${endpoint.includes('?') ? '&' : '?'}input=${encodeURIComponent(payload)}`;
+    const getRes = await safeFetch(getUrl, { method: 'GET', timeout });
+    if (getRes) {
+      anyResponse = true;
+      const text = await bodyText(getRes);
+      // If the null byte passes through unstripped and shows up in output, it's vulnerable
+      if (text.includes('\x00')) {
+        foundEvidence = `GET ?input=${encodeURIComponent(payload)} → ${getRes.status}: null byte present in response body`;
+        break;
+      }
+    }
+
+    // POST with JSON body containing null byte
+    const postRes = await safeFetch(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input: payload }),
+        timeout,
+      },
+    );
+    if (postRes) {
+      anyResponse = true;
+      const text = await bodyText(postRes);
+      if (text.includes('\x00')) {
+        foundEvidence = `POST {"input":"${encodeURIComponent(payload)}"} → ${postRes.status}: null byte present in response body`;
+        break;
+      }
+    }
+  }
+
+  const duration_ms = Math.round(performance.now() - t0);
+
+  if (foundEvidence) {
+    return {
+      id: 'V5.3.10',
+      category: 'input_validation',
+      name: 'Null byte injection protection',
+      status: 'fail',
+      evidence: truncate(foundEvidence),
+      remediation:
+        'Strip or reject null bytes (\\x00) from user input. Null bytes can truncate strings in C-backed libraries, bypassing validation or accessing unintended files.',
+      endpoint,
+      duration_ms,
+    };
+  }
+
+  if (!anyResponse) {
+    return {
+      id: 'V5.3.10',
+      category: 'input_validation',
+      name: 'Null byte injection protection',
+      status: 'skip',
+      evidence: 'Endpoint unreachable — no responses received',
+      endpoint,
+      duration_ms,
+    };
+  }
+
+  return {
+    id: 'V5.3.10',
+    category: 'input_validation',
+    name: 'Null byte injection protection',
+    status: 'pass',
+    evidence: 'No null bytes passed through in any response',
+    endpoint,
+    duration_ms,
+  };
+}
+
+// ── Public entry point ───────────────────────────────────────────────────────
+
 /** Run all ASVS V5.x input-validation / injection checks against every endpoint. */
 export async function probeInjection(
   config: ScanConfig,
@@ -460,6 +551,7 @@ export async function probeInjection(
       probePathTraversal,
       probeOversizedPayload,
       probeMalformedJson,
+      probeNullByte,
     ];
     for (const fn of probeFns) {
       results.push(await fn(endpoint, timeout));

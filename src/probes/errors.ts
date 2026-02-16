@@ -29,11 +29,12 @@ const VERSION_STRINGS: string[] = [
 ];
 
 const INTERNAL_PATH_PATTERNS: RegExp[] = [
-  /\/home\//,
-  /\/var\//,
+  /\/home\/[a-z]/i,             // /home/username, not /home/ alone
+  /\/var\/(log|www|lib|run|tmp)\//,  // /var/log/, /var/www/, etc.
   /\/usr\//,
   /C:\\/,
-  /\/app\//,
+  /\/app\/src\//,               // /app/src/ — build context path
+  /\/app\/[^\s"']+\.[a-z]{1,4}/i, // /app/foo.js, /app/bar.py etc.
   /\/srv\//,
   /node_modules/,
 ];
@@ -239,8 +240,11 @@ function checkInternalPaths(
       endpoint,
     };
   }
-  for (const r of responses) {
-    if (!r.reachable) continue;
+  // Only flag internal paths in error responses (4xx/5xx), not normal page content
+  const errorResponses = responses.filter(
+    r => r.reachable && r.status >= 400,
+  );
+  for (const r of errorResponses) {
     for (const pat of INTERNAL_PATH_PATTERNS) {
       const m = pat.exec(r.body);
       if (m) {

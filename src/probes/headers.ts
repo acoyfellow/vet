@@ -129,17 +129,31 @@ export async function probeHeaders(
           duration_ms,
         });
       } else {
-        const hasUnsafe =
-          val.includes("'unsafe-inline'") || val.includes("'unsafe-eval'");
+        const hasUnsafeEval = val.includes("'unsafe-eval'");
+        const hasUnsafeInline = val.includes("'unsafe-inline'");
+        const isApiRoute = /\/api\//.test(endpoint);
+
+        // unsafe-eval is always a fail; unsafe-inline is fail on API routes, warn on non-API routes
+        let status: 'pass' | 'fail' | 'warn' = 'pass';
+        let remediation: string | undefined;
+        if (hasUnsafeEval || (hasUnsafeInline && isApiRoute)) {
+          status = 'fail';
+          remediation = hasUnsafeEval
+            ? "Remove 'unsafe-eval' from Content-Security-Policy."
+            : "Remove 'unsafe-inline' from Content-Security-Policy on API routes.";
+        } else if (hasUnsafeInline) {
+          status = 'warn';
+          remediation =
+            "Consider removing 'unsafe-inline' from script-src and using nonces or hashes instead.";
+        }
+
         results.push({
           id: 'V9.1.4',
           category: 'security_headers',
           name: 'Content-Security-Policy present',
-          status: hasUnsafe ? 'fail' : 'pass',
+          status,
           evidence: val,
-          remediation: hasUnsafe
-            ? "Remove 'unsafe-inline' and 'unsafe-eval' from Content-Security-Policy."
-            : undefined,
+          remediation,
           endpoint,
           duration_ms,
         });
@@ -164,22 +178,46 @@ export async function probeHeaders(
       });
     }
 
-    // ── V9.1.6  Permissions-Policy present ─────────────────────────────
+    // ── V9.1.6  Permissions-Policy restricts sensitive features ────────
     {
       const val = headers.get('permissions-policy');
-      const ok = !!val;
-      results.push({
-        id: 'V9.1.6',
-        category: 'security_headers',
-        name: 'Permissions-Policy present',
-        status: ok ? 'pass' : 'fail',
-        evidence: val ?? 'Header missing',
-        remediation: ok
-          ? undefined
-          : 'Add a Permissions-Policy header to restrict browser features.',
-        endpoint,
-        duration_ms,
-      });
+      if (!val) {
+        results.push({
+          id: 'V9.1.6',
+          category: 'security_headers',
+          name: 'Permissions-Policy restricts sensitive features',
+          status: 'fail',
+          evidence: 'Header missing',
+          remediation:
+            'Add a Permissions-Policy header that restricts camera, microphone, and geolocation.',
+          endpoint,
+          duration_ms,
+        });
+      } else {
+        const lower = val.toLowerCase();
+        const restrictsCamera = /camera\s*=\s*\(\s*\)/.test(lower);
+        const restrictsMicrophone = /microphone\s*=\s*\(\s*\)/.test(lower);
+        const restrictsGeolocation = /geolocation\s*=\s*\(\s*\)/.test(lower);
+        const allRestricted = restrictsCamera && restrictsMicrophone && restrictsGeolocation;
+
+        const missing: string[] = [];
+        if (!restrictsCamera) missing.push('camera');
+        if (!restrictsMicrophone) missing.push('microphone');
+        if (!restrictsGeolocation) missing.push('geolocation');
+
+        results.push({
+          id: 'V9.1.6',
+          category: 'security_headers',
+          name: 'Permissions-Policy restricts sensitive features',
+          status: allRestricted ? 'pass' : 'warn',
+          evidence: val,
+          remediation: allRestricted
+            ? undefined
+            : `Permissions-Policy should restrict ${missing.join(', ')} — e.g. camera=(), microphone=(), geolocation=().`,
+          endpoint,
+          duration_ms,
+        });
+      }
     }
 
     // ── V9.1.7  No server version disclosure ───────────────────────────
