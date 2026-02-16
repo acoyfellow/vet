@@ -33,28 +33,19 @@ const WELL_KNOWN_ENDPOINT_KEYS = [
 export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
   const base = config.target.replace(/\/$/, '');
   const found: Set<string> = new Set();
+  const timeout = config.timeout ?? 10000;
 
   // Always include the base URL
   found.add(base);
 
   // Probe common paths
-  const timeout = config.timeout ?? 10000;
   const probes = COMMON_PATHS.map(async (path) => {
     const url = base + path;
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeout);
-      const res = await fetch(url, {
-        method: 'HEAD',
-        signal: controller.signal,
-        redirect: 'manual',
-      });
-      clearTimeout(timer);
-      if ((res.status >= 200 && res.status < 400) || res.status === 405) {
-        found.add(url.replace(/\/$/, ''));
-      }
-    } catch (err) {
-      if (config.verbose) console.error(`[discovery] probe ${url}: ${err instanceof Error ? err.message : err}`);
+    const res = await safeFetch(url, { method: 'HEAD', timeout });
+    if (res && ((res.status >= 200 && res.status < 400) || res.status === 405)) {
+      found.add(url.replace(/\/$/, ''));
+    } else if (!res && config.verbose) {
+      console.error(`[discovery] probe ${url}: unreachable`);
     }
   });
 
@@ -63,16 +54,10 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
   // Probe well-known endpoints and parse their JSON for endpoint URLs
   const wellKnownProbes = WELL_KNOWN_PATHS.map(async (path) => {
     const url = base + path;
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeout);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        redirect: 'manual',
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        found.add(url.replace(/\/$/, ''));
+    const res = await safeFetch(url, { timeout });
+    if (res && res.ok) {
+      found.add(url.replace(/\/$/, ''));
+      try {
         const json = await res.json() as Record<string, unknown>;
         for (const key of WELL_KNOWN_ENDPOINT_KEYS) {
           const val = json[key];
@@ -80,9 +65,11 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
             found.add(val.replace(/\/$/, ''));
           }
         }
+      } catch {
+        // Non-JSON response, just keep the URL we found
       }
-    } catch (err) {
-      if (config.verbose) console.error(`[discovery] well-known ${url}: ${err instanceof Error ? err.message : err}`);
+    } else if (!res && config.verbose) {
+      console.error(`[discovery] well-known ${url}: unreachable`);
     }
   });
 
@@ -90,31 +77,28 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
 
   // If OpenAPI spec provided, parse it
   if (config.openapi) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeout);
-      const res = await fetch(config.openapi, { signal: controller.signal });
-      clearTimeout(timer);
-      const spec = await res.json() as { paths?: Record<string, unknown> };
-      if (spec.paths) {
-        for (const path of Object.keys(spec.paths)) {
-          found.add((base + path).replace(/\/$/, ''));
+    const res = await safeFetch(config.openapi, { timeout });
+    if (res && res.ok) {
+      try {
+        const spec = await res.json() as { paths?: Record<string, unknown> };
+        if (spec.paths) {
+          for (const path of Object.keys(spec.paths)) {
+            found.add((base + path).replace(/\/$/, ''));
+          }
         }
+      } catch {
+        if (config.verbose) console.error(`[discovery] OpenAPI ${config.openapi}: invalid JSON`);
       }
-    } catch (err) {
-      if (config.verbose) console.error(`[discovery] OpenAPI ${config.openapi}: ${err instanceof Error ? err.message : err}`);
+    } else if (config.verbose) {
+      console.error(`[discovery] OpenAPI ${config.openapi}: ${res ? `status ${res.status}` : 'unreachable'}`);
     }
   }
 
   // Parse robots.txt for disallowed paths
-  const robotsUrl = base + '/robots.txt';
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    const res = await fetch(robotsUrl, { signal: controller.signal });
-    clearTimeout(timer);
-    if (res.ok) {
-      const text = await res.text();
+  const robotsRes = await safeFetch(base + '/robots.txt', { timeout });
+  if (robotsRes && robotsRes.ok) {
+    try {
+      const text = await robotsRes.text();
       const lines = text.split('\n');
       for (const line of lines) {
         const disallow = line.match(/^Disallow:\s*(.+)/i);
@@ -130,9 +114,9 @@ export async function discoverEndpoints(config: ScanConfig): Promise<string[]> {
           await parseSitemap(sitemapUrl, base, timeout, found, config);
         }
       }
+    } catch {
+      // Body read failed, skip
     }
-  } catch (err) {
-    if (config.verbose) console.error(`[discovery] robots.txt: ${err instanceof Error ? err.message : err}`);
   }
 
   // Probe /sitemap.xml directly as well
@@ -149,12 +133,9 @@ async function parseSitemap(
   found: Set<string>,
   config: ScanConfig,
 ): Promise<void> {
+  const res = await safeFetch(url, { timeout });
+  if (!res || !res.ok) return;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeout);
-    const res = await fetch(url, { signal: controller.signal, redirect: 'manual' });
-    clearTimeout(timer);
-    if (!res.ok) return;
     const xml = await res.text();
     const locRegex = /<loc>\s*(.*?)\s*<\/loc>/gi;
     let m: RegExpExecArray | null;
@@ -164,7 +145,7 @@ async function parseSitemap(
         found.add(loc.replace(/\/$/, ''));
       }
     }
-  } catch (err) {
-    if (config.verbose) console.error(`[discovery] sitemap ${url}: ${err instanceof Error ? err.message : err}`);
+  } catch {
+    if (config.verbose) console.error(`[discovery] sitemap ${url}: body read failed`);
   }
 }

@@ -43,14 +43,21 @@ const DB_ERROR_STRINGS: string[] = [
   'SQL syntax',
   'SQL error',
   'SQL statement',
-  'mysql',
-  'postgresql',
-  'sqlite',
-  'SQLSTATE',
+  'mysql_fetch',
+  'mysql_query',
+  'mysql_connect',
+  'pg_query',
+  'pg_connect',
+  'PostgreSQL ERROR',
+  'sqlite3_',
+  'SQLite3::',
+  'SQLSTATE[',
   'ORA-',
-  'syntax error at',
-  'JDBC',
-  'query error',
+  'syntax error at or near',
+  'JDBC exception',
+  'jdbc.SQLServerException',
+  'Unclosed quotation mark',
+  'quoted string not properly terminated',
 ];
 
 const LEAKED_SQL_RE =
@@ -66,7 +73,7 @@ const AUTH_DETAIL_PATTERNS: RegExp[] = [
   /unknown user/i,
   /no such user/i,
   /account .+ does not exist/i,
-  /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b/i,   // email address
+  /(?:user|account|email|login|auth)[^\n]{0,30}\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b/i,   // email in auth context
 ];
 
 // ---------------------------------------------------------------------------
@@ -290,6 +297,8 @@ function checkDatabaseErrors(
   }
   for (const r of responses) {
     if (!r.reachable) continue;
+    // Only check error responses (status >= 400) to avoid false positives on docs/marketing pages
+    if (r.status < 400) continue;
     // Check for DB error string literals
     for (const ds of DB_ERROR_STRINGS) {
       const idx = r.body.toLowerCase().indexOf(ds.toLowerCase());

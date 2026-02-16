@@ -22,6 +22,8 @@ const PATH_TRAVERSAL_PAYLOADS = [
   '../../etc/passwd',
   '..%2F..%2Fetc%2Fpasswd',
   '....//....//etc/passwd',
+  '..\\..\\windows\\system32\\drivers\\etc\\hosts',
+  '..%5C..%5Cwindows%5Csystem32',
 ];
 
 const NULL_BYTE_PAYLOADS = [
@@ -60,6 +62,8 @@ const FILE_CONTENT_PATTERNS = [
   /\/bin\/sh/,
   /\[boot loader\]/i,
   /\[operating systems\]/i,
+  /127\.0\.0\.1\s+localhost/,  // Windows hosts file
+  /\[fonts\]/i,               // Windows win.ini
 ];
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
