@@ -184,6 +184,7 @@ function checkStackTraces(
     category: CATEGORY,
     name: 'No stack traces in errors',
     status: 'pass',
+    evidence: 'No stack traces found in error responses',
     endpoint,
   };
 }
@@ -223,6 +224,7 @@ function checkVersionStrings(
     category: CATEGORY,
     name: 'No version strings in errors',
     status: 'pass',
+    evidence: 'No version strings found in error response bodies',
     endpoint,
   };
 }
@@ -268,6 +270,7 @@ function checkInternalPaths(
     category: CATEGORY,
     name: 'No internal paths in errors',
     status: 'pass',
+    evidence: 'No internal filesystem paths found in error responses (4xx/5xx)',
     endpoint,
   };
 }
@@ -323,6 +326,7 @@ function checkDatabaseErrors(
     category: CATEGORY,
     name: 'No database errors in responses',
     status: 'pass',
+    evidence: 'No database error strings or leaked SQL statements found in responses',
     endpoint,
   };
 }
@@ -351,6 +355,7 @@ function checkAuthDetails(
       category: CATEGORY,
       name: 'No detailed auth error messages',
       status: 'pass',
+      evidence: 'No 401/403 responses received; no auth error details to leak',
       endpoint,
     };
   }
@@ -375,6 +380,7 @@ function checkAuthDetails(
     category: CATEGORY,
     name: 'No detailed auth error messages',
     status: 'pass',
+    evidence: 'Auth error responses (401/403) contain no user-enumeration or credential details',
     endpoint,
   };
 }
@@ -399,6 +405,7 @@ function check500GenericBody(
       category: CATEGORY,
       name: 'Server errors use short generic body',
       status: 'pass',
+      evidence: 'No 5xx responses received; server error body check not applicable',
       endpoint,
     };
   }
@@ -434,6 +441,7 @@ function check500GenericBody(
     category: CATEGORY,
     name: 'Server errors use short generic body',
     status: 'pass',
+    evidence: 'All 5xx responses have short generic bodies with no exception class names',
     endpoint,
   };
 }

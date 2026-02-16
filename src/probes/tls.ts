@@ -30,7 +30,7 @@ export async function probeTls(
     return results;
   }
 
-  const rootUrl = `${url.protocol}//${url.host}/`;
+  const rootUrl = `${url.protocol}//${url.host}`;
 
   // ── V9.3.1  HTTPS enforced ────────────────────────────────────────────
   {
@@ -55,7 +55,7 @@ export async function probeTls(
     const t0 = performance.now();
     const httpsUrl = url.protocol === 'https:'
       ? rootUrl
-      : `https://${url.host}/`;
+      : `https://${url.host}`;
 
     const certResult = await safeFetchDetailed(httpsUrl, { method: 'HEAD', timeout });
 
@@ -92,7 +92,7 @@ export async function probeTls(
     const t0 = performance.now();
     const httpsUrl = url.protocol === 'https:'
       ? rootUrl
-      : `https://${url.host}/`;
+      : `https://${url.host}`;
 
     const hstsRes = await safeFetch(httpsUrl, { method: 'HEAD', timeout });
 

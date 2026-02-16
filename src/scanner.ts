@@ -48,7 +48,7 @@ export async function scan(config: ScanConfig): Promise<ScanReport> {
     const only = new Set(config.categories.map((c) => c.toLowerCase()));
     const validNames = new Set(ALL_PROBES.flatMap((p) => [p.name, p.category]));
     const invalid = [...only].filter((c) => !validNames.has(c));
-    if (invalid.length > 0 && config.verbose) {
+    if (invalid.length > 0) {
       process.stderr.write(
         `Warning: unknown categories: ${invalid.join(', ')}. Valid: ${ALL_PROBES.map((p) => p.name).join(', ')}\n`
       );
@@ -120,6 +120,18 @@ export async function scan(config: ScanConfig): Promise<ScanReport> {
     }
   }
 
+  // Count unique endpoints: union of discovered endpoints and actually-probed endpoints,
+  // normalized by stripping trailing slashes to avoid duplicates.
+  const normalize = (url: string) => url.replace(/\/+$/, '');
+  const uniqueEndpoints = new Set<string>(
+    endpoints.map(normalize)
+  );
+  for (const result of allResults) {
+    if (result.endpoint) {
+      uniqueEndpoints.add(normalize(result.endpoint));
+    }
+  }
+
   const duration_ms = Math.round(performance.now() - start);
 
   return {
@@ -128,6 +140,6 @@ export async function scan(config: ScanConfig): Promise<ScanReport> {
     duration_ms,
     summary,
     categories,
-    endpoints_scanned: endpoints.length,
+    endpoints_scanned: uniqueEndpoints.size,
   };
 }
