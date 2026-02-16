@@ -1,9 +1,9 @@
-# sniff
+# vet
 
 CASA Tier 2 / OWASP ASVS security scanner. One command, full compliance report.
 
 ```bash
-sniff https://your-app.com
+vet https://your-app.com
 ```
 
 ## What it does
@@ -29,24 +29,24 @@ Google requires a CASA Tier 2 audit for OAuth apps requesting sensitive scopes (
 
 ```bash
 bun install
-bun build src/cli.ts --compile --outfile sniff
-cp sniff ~/.bun/bin/sniff
+bun build src/cli.ts --compile --outfile vet
+cp vet ~/.bun/bin/vet
 ```
 
 ## Usage
 
 ```bash
 # Basic scan
-sniff https://example.com
+vet https://example.com
 
 # With OpenAPI spec for full endpoint discovery
-sniff https://example.com --openapi https://example.com/openapi.json
+vet https://example.com --openapi https://example.com/openapi.json
 
 # OAuth-aware scan
-sniff https://example.com --client-id id_xxx --client-secret sk_xxx
+vet https://example.com --client-id id_xxx --client-secret sk_xxx
 
 # Specific categories only
-sniff https://example.com --only headers,tls,errors
+vet https://example.com --only headers,tls,errors
 ```
 
 See [AGENTS.md](AGENTS.md) for full spec.

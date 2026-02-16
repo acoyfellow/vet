@@ -1,4 +1,4 @@
-# sniff
+# vet
 
 CASA Tier 2 / OWASP ASVS Level 2 security scanner. One CLI command, full compliance report.
 
@@ -13,31 +13,31 @@ The person who built inbox.dog (an OAuth proxy for Gmail) went through the actua
 - **Bun** — runtime
 - **Effect** — type-safe error handling, services, concurrency
 - **Effect CLI** (`@effect/cli`) — CLI framework
-- Build: `bun build src/cli.ts --compile --outfile sniff`
-- Install: `~/.bun/bin/sniff`
+- Build: `bun build src/cli.ts --compile --outfile vet`
+- Install: `~/.bun/bin/vet`
 - Zero external scanning dependencies — just `fetch`, timing measurements, TLS inspection
 
 ## CLI interface
 
 ```bash
 # Basic scan (unauthenticated — headers, TLS, errors, methods)
-sniff https://example.com
+vet https://example.com
 
 # Full scan with OpenAPI spec for endpoint discovery
-sniff https://example.com --openapi https://example.com/openapi.json
+vet https://example.com --openapi https://example.com/openapi.json
 
 # OAuth-aware scan (tests auth flows, rate limits, token handling)
-sniff https://example.com --client-id id_xxx --client-secret sk_xxx
+vet https://example.com --client-id id_xxx --client-secret sk_xxx
 
 # Output formats
-sniff https://example.com --format json    # machine-readable (default)
-sniff https://example.com --format summary  # pass/fail counts only
+vet https://example.com --format json    # machine-readable (default)
+vet https://example.com --format summary  # pass/fail counts only
 
 # Scan specific categories
-sniff https://example.com --only headers,tls,errors
+vet https://example.com --only headers,tls,errors
 
 # Verbose (show each probe as it runs)
-sniff https://example.com --verbose
+vet https://example.com --verbose
 ```
 
 All output is JSON (per AGENTS.md CLI design skill). No plain text, no ANSI colors.
@@ -58,8 +58,8 @@ All output is JSON (per AGENTS.md CLI design skill). No plain text, no ANSI colo
     endpoints_scanned: 12
   },
   next_actions: [
-    { command: "sniff https://example.com --only V2", description: "Re-scan failed auth checks" },
-    { command: "sniff https://example.com --verbose --only headers", description: "Debug header issues" }
+    { command: "vet https://example.com --only V2", description: "Re-scan failed auth checks" },
+    { command: "vet https://example.com --verbose --only headers", description: "Debug header issues" }
   ]
 }
 
@@ -316,12 +316,12 @@ Add later (require auth credentials):
 ## Build & install
 
 ```bash
-cd /home/exedev/sniff
+cd /home/exedev/vet
 bun install
-bun build src/cli.ts --compile --outfile sniff
-cp sniff ~/.bun/bin/sniff
+bun build src/cli.ts --compile --outfile vet
+cp vet ~/.bun/bin/vet
 
 # Usage
-sniff https://inbox.dog
-sniff https://inbox.dog --openapi https://inbox.dog/openapi.json --verbose
+vet https://inbox.dog
+vet https://inbox.dog --openapi https://inbox.dog/openapi.json --verbose
 ```
