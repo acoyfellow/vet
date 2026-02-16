@@ -1,5 +1,6 @@
 import type { ScanConfig, ScanReport, ProbeResult } from './types.ts';
 import { discoverEndpoints } from './discovery.ts';
+import { safeFetch } from './utils.ts';
 import { probeHeaders } from './probes/headers.ts';
 import { probeMethods } from './probes/methods.ts';
 import { probeErrors } from './probes/errors.ts';
@@ -25,6 +26,12 @@ const ALL_PROBES: ProbeEntry[] = [
 
 export async function scan(config: ScanConfig): Promise<ScanReport> {
   const start = performance.now();
+
+  // 0. Connectivity pre-check
+  const precheck = await safeFetch(config.target, { timeout: config.timeout ?? 10000 });
+  if (!precheck) {
+    throw new Error(`Target unreachable: ${config.target}`);
+  }
 
   // 1. Discover endpoints
   if (config.verbose) {

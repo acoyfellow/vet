@@ -73,9 +73,35 @@ const scanCommand = Command.make(
         return;
       }
 
-      try {
-        const report = yield* Effect.promise(() => scan(config));
+      const scanResult = yield* Effect.tryPromise({
+        try: () => scan(config),
+        catch: (err) => err instanceof Error ? err : new Error(String(err)),
+      }).pipe(Effect.either);
 
+      if (scanResult._tag === 'Left') {
+        const err = scanResult.left;
+        const isUnreachable = err.message.includes('unreachable');
+        const envelope: Envelope = {
+          ok: false,
+          command: 'scan',
+          error: {
+            message: err.message,
+            code: isUnreachable ? 'TARGET_UNREACHABLE' : 'SCAN_FAILED',
+          },
+          fix: isUnreachable
+            ? 'Check the URL is correct and the server is running. Ensure HTTPS is supported.'
+            : 'Check the target URL and try again',
+          next_actions: [
+            { command: `vet scan ${config.target} --verbose`, description: 'Re-run with verbose output for debugging' },
+          ],
+        };
+        yield* Console.log(JSON.stringify(envelope, null, 2));
+        return;
+      }
+
+      const report = scanResult.right;
+
+      {
         if (args.format === 'summary') {
           const envelope: Envelope = {
             ok: true,
@@ -109,18 +135,6 @@ const scanCommand = Command.make(
           };
           yield* Console.log(JSON.stringify(envelope, null, 2));
         }
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        const envelope: Envelope = {
-          ok: false,
-          command: 'scan',
-          error: { message, code: 'SCAN_FAILED' },
-          fix: 'Check the target URL is reachable and try again',
-          next_actions: [
-            { command: `vet scan ${config.target} --verbose`, description: 'Re-run with verbose output for debugging' },
-          ],
-        };
-        yield* Console.log(JSON.stringify(envelope, null, 2));
       }
     })
 );
