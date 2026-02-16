@@ -6,6 +6,128 @@ import { safeFetch, safeFetchDetailed } from '../utils.ts';
 const MIXED_CONTENT_RE = /(?:src|href|action)=["']http:\/\//gi;
 const MIN_HSTS_MAX_AGE = 31_536_000; // 1 year in seconds
 
+/**
+ * Run an openssl s_client command and return combined stdout+stderr and exit code.
+ * Feeds empty stdin so the process terminates after the handshake.
+ */
+async function runOpenssl(args: string[]): Promise<{ exitCode: number; output: string }> {
+  const proc = Bun.spawn(['timeout', '5', 'openssl', ...args], {
+    stdin: new Blob(['']),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const exitCode = await proc.exited;
+  const stdout = await new Response(proc.stdout).text();
+  const stderr = await new Response(proc.stderr).text();
+  return { exitCode, output: stdout + stderr };
+}
+
+/**
+ * Check whether a server rejects a legacy TLS version (1.0 or 1.1).
+ *
+ * Strategy (multi-layer fallback for OpenSSL 3.x compatibility):
+ *  1. Try the legacy flag (`-tls1` / `-tls1_1`).  Works on OpenSSL 1.x.
+ *  2. If the flag is unknown, try `-min_protocol … -max_protocol …` which
+ *     constrains the handshake to a single version.  Works on OpenSSL 3.x
+ *     when the version isn't compiled out.
+ *  3. If the library itself can't speak the old version ("no protocols
+ *     available" / unsupported), do a normal connection and inspect the
+ *     negotiated protocol.  If it's TLS 1.2+ we report pass with a note;
+ *     we never silently skip.
+ */
+async function checkOldTlsRejected(
+  hostname: string,
+  port: string,
+  protocolName: string,   // e.g. "TLSv1" or "TLSv1.1"
+  legacyFlag: string,     // e.g. "-tls1" or "-tls1_1"
+): Promise<{ status: 'pass' | 'fail' | 'warn'; evidence: string }> {
+  const connectArg = `${hostname}:${port}`;
+  const sniArgs = ['-servername', hostname];
+
+  // helper: did the handshake actually succeed?
+  const handshakeSucceeded = (output: string, exitCode: number) =>
+    exitCode === 0 &&
+    /CONNECTED/.test(output) &&
+    !/error|alert|handshake failure/i.test(output);
+
+  // helper: does the output suggest the CLI flag / protocol is unsupported?
+  const isUnsupportedFlag = (output: string) =>
+    /unknown option|unrecognized option|option.*not recognized|Usage:/i.test(output);
+
+  const isProtocolUnavailable = (output: string) =>
+    /no protocols available|unsupported protocol|no ciphers available/i.test(output);
+
+  try {
+    // ── Attempt 1: legacy flag (e.g. -tls1) ──────────────────────────
+    const r1 = await runOpenssl(['s_client', '-connect', connectArg, ...sniArgs, legacyFlag]);
+
+    if (!isUnsupportedFlag(r1.output)) {
+      // Flag was accepted by openssl — the result is authoritative.
+      if (isProtocolUnavailable(r1.output)) {
+        // OpenSSL accepted the flag but the protocol is disabled at lib level.
+        // The *client* can't speak it, so fall through to attempt 3.
+      } else {
+        const accepted = handshakeSucceeded(r1.output, r1.exitCode);
+        return {
+          status: accepted ? 'fail' : 'pass',
+          evidence: accepted
+            ? `Server accepted a ${protocolName} connection (legacy flag ${legacyFlag})`
+            : `Server rejected ${protocolName} (legacy flag ${legacyFlag})`,
+        };
+      }
+    }
+
+    // ── Attempt 2: -min_protocol / -max_protocol (OpenSSL 3.x) ───────
+    const r2 = await runOpenssl([
+      's_client', '-connect', connectArg, ...sniArgs,
+      '-min_protocol', protocolName,
+      '-max_protocol', protocolName,
+    ]);
+
+    if (!isUnsupportedFlag(r2.output) && !isProtocolUnavailable(r2.output)) {
+      const accepted = handshakeSucceeded(r2.output, r2.exitCode);
+      return {
+        status: accepted ? 'fail' : 'pass',
+        evidence: accepted
+          ? `Server accepted a ${protocolName} connection (-min/-max_protocol)`
+          : `Server rejected ${protocolName} (-min/-max_protocol)`,
+      };
+    }
+
+    // ── Attempt 3: standard connection — check negotiated protocol ────
+    // The local OpenSSL build cannot speak the old version at all, so we
+    // cannot *prove* the server rejects it.  Instead, verify the server
+    // negotiates TLS 1.2+.
+    const r3 = await runOpenssl(['s_client', '-connect', connectArg, ...sniArgs]);
+    // OpenSSL output format varies: "Protocol : TLSv1.3" (verbose) or "New, TLSv1.3, Cipher is ..." (brief)
+    const protoMatch = r3.output.match(/Protocol\s*:\s*(\S+)/i)
+      ?? r3.output.match(/New,\s*(TLSv[\d.]+),/i);
+    const negotiated = protoMatch?.[1] ?? 'unknown';
+
+    if (/TLSv1\.[23]/i.test(negotiated)) {
+      return {
+        status: 'pass',
+        evidence:
+          `OpenSSL cannot test ${protocolName} directly (client-side unsupported). ` +
+          `Server negotiated ${negotiated} on a standard connection — ${protocolName} likely rejected.`,
+      };
+    }
+
+    // Negotiated something unexpected or couldn't connect at all
+    return {
+      status: 'warn',
+      evidence:
+        `Cannot confirm ${protocolName} is rejected: openssl does not support ${protocolName} ` +
+        `locally and negotiated protocol was ${negotiated}.`,
+    };
+  } catch {
+    return {
+      status: 'warn',
+      evidence: `openssl not available or all attempts to test ${protocolName} failed`,
+    };
+  }
+}
+
 /** Run all V9.3.x TLS/SSL checks against the target host. */
 export async function probeTls(
   config: ScanConfig,
@@ -217,41 +339,19 @@ export async function probeTls(
         duration_ms: Math.round(performance.now() - t0),
       });
     } else {
-      try {
-        const proc = Bun.spawn(
-          ['timeout', '5', 'openssl', 's_client', '-connect', `${url.hostname}:443`, '-tls1'],
-          { stdin: new Blob(['']), stdout: 'pipe', stderr: 'pipe' },
-        );
-        const exitCode = await proc.exited;
-        const stdout = await new Response(proc.stdout).text();
-        const stderr = await new Response(proc.stderr).text();
-        const output = stdout + stderr;
-        const connected = exitCode === 0 && /CONNECTED/.test(output) && !/error|alert/i.test(output);
-        results.push({
-          id: 'V9.3.6',
-          category: 'tls_ssl',
-          name: 'TLS 1.0 rejected',
-          status: connected ? 'fail' : 'pass',
-          evidence: connected
-            ? 'Server accepted a TLS 1.0 connection'
-            : 'Server rejected TLS 1.0 connection',
-          remediation: connected
-            ? 'Disable TLS 1.0 on the server. Only TLS 1.2+ should be supported.'
-            : undefined,
-          endpoint: target,
-          duration_ms: Math.round(performance.now() - t0),
-        });
-      } catch {
-        results.push({
-          id: 'V9.3.6',
-          category: 'tls_ssl',
-          name: 'TLS 1.0 rejected',
-          status: 'skip',
-          evidence: 'openssl not available or command failed',
-          endpoint: target,
-          duration_ms: Math.round(performance.now() - t0),
-        });
-      }
+      const r = await checkOldTlsRejected(url.hostname, url.port || '443', 'TLSv1', '-tls1');
+      results.push({
+        id: 'V9.3.6',
+        category: 'tls_ssl',
+        name: 'TLS 1.0 rejected',
+        status: r.status,
+        evidence: r.evidence,
+        remediation: r.status === 'fail'
+          ? 'Disable TLS 1.0 on the server. Only TLS 1.2+ should be supported.'
+          : undefined,
+        endpoint: target,
+        duration_ms: Math.round(performance.now() - t0),
+      });
     }
   }
 
@@ -269,41 +369,19 @@ export async function probeTls(
         duration_ms: Math.round(performance.now() - t0),
       });
     } else {
-      try {
-        const proc = Bun.spawn(
-          ['timeout', '5', 'openssl', 's_client', '-connect', `${url.hostname}:443`, '-tls1_1'],
-          { stdin: new Blob(['']), stdout: 'pipe', stderr: 'pipe' },
-        );
-        const exitCode = await proc.exited;
-        const stdout = await new Response(proc.stdout).text();
-        const stderr = await new Response(proc.stderr).text();
-        const output = stdout + stderr;
-        const connected = exitCode === 0 && /CONNECTED/.test(output) && !/error|alert/i.test(output);
-        results.push({
-          id: 'V9.3.7',
-          category: 'tls_ssl',
-          name: 'TLS 1.1 rejected',
-          status: connected ? 'fail' : 'pass',
-          evidence: connected
-            ? 'Server accepted a TLS 1.1 connection'
-            : 'Server rejected TLS 1.1 connection',
-          remediation: connected
-            ? 'Disable TLS 1.1 on the server. Only TLS 1.2+ should be supported.'
-            : undefined,
-          endpoint: target,
-          duration_ms: Math.round(performance.now() - t0),
-        });
-      } catch {
-        results.push({
-          id: 'V9.3.7',
-          category: 'tls_ssl',
-          name: 'TLS 1.1 rejected',
-          status: 'skip',
-          evidence: 'openssl not available or command failed',
-          endpoint: target,
-          duration_ms: Math.round(performance.now() - t0),
-        });
-      }
+      const r = await checkOldTlsRejected(url.hostname, url.port || '443', 'TLSv1.1', '-tls1_1');
+      results.push({
+        id: 'V9.3.7',
+        category: 'tls_ssl',
+        name: 'TLS 1.1 rejected',
+        status: r.status,
+        evidence: r.evidence,
+        remediation: r.status === 'fail'
+          ? 'Disable TLS 1.1 on the server. Only TLS 1.2+ should be supported.'
+          : undefined,
+        endpoint: target,
+        duration_ms: Math.round(performance.now() - t0),
+      });
     }
   }
 

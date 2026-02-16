@@ -530,6 +530,125 @@ async function probeNullByte(
   };
 }
 
+// ── Missing Required Fields (V5.1.3) ─────────────────────────────────────────
+
+async function probeMissingFields(
+  endpoint: string,
+  timeout: number,
+): Promise<ProbeResult> {
+  const t0 = performance.now();
+
+  // Send an empty JSON object to a POST endpoint – the server should
+  // respond with a 4xx (validation error), not a 500 (unhandled crash).
+  const res = await safeFetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+    timeout,
+  });
+
+  const duration_ms = Math.round(performance.now() - t0);
+
+  if (!res) {
+    return {
+      id: 'V5.1.3',
+      category: 'input_validation',
+      name: 'Missing required fields handled',
+      status: 'skip',
+      evidence: 'Could not reach endpoint',
+      endpoint,
+      duration_ms,
+    };
+  }
+
+  if (res.status >= 500) {
+    const text = await bodyText(res);
+    return {
+      id: 'V5.1.3',
+      category: 'input_validation',
+      name: 'Missing required fields handled',
+      status: 'fail',
+      evidence: truncate(
+        `Empty body {} → ${res.status}: ${text}`,
+      ),
+      remediation:
+        'Validate that all required fields are present before processing. Return HTTP 400/422 with a descriptive error when required fields are missing, not 500.',
+      endpoint,
+      duration_ms,
+    };
+  }
+
+  return {
+    id: 'V5.1.3',
+    category: 'input_validation',
+    name: 'Missing required fields handled',
+    status: 'pass',
+    evidence: `Empty body {} → ${res.status} (no server error)`,
+    endpoint,
+    duration_ms,
+  };
+}
+
+// ── Wrong Type Confusion (V5.1.4) ────────────────────────────────────────────
+
+async function probeWrongType(
+  endpoint: string,
+  timeout: number,
+): Promise<ProbeResult> {
+  const t0 = performance.now();
+
+  // Send a string where a number is expected – the server should reject
+  // with 4xx, not crash with 500.
+  const payload = JSON.stringify({ id: 'not_a_number' });
+  const res = await safeFetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload,
+    timeout,
+  });
+
+  const duration_ms = Math.round(performance.now() - t0);
+
+  if (!res) {
+    return {
+      id: 'V5.1.4',
+      category: 'input_validation',
+      name: 'Wrong field types handled',
+      status: 'skip',
+      evidence: 'Could not reach endpoint',
+      endpoint,
+      duration_ms,
+    };
+  }
+
+  if (res.status >= 500) {
+    const text = await bodyText(res);
+    return {
+      id: 'V5.1.4',
+      category: 'input_validation',
+      name: 'Wrong field types handled',
+      status: 'fail',
+      evidence: truncate(
+        `Type confusion {"id":"not_a_number"} → ${res.status}: ${text}`,
+      ),
+      remediation:
+        'Validate field types before processing. Return HTTP 400/422 when a field has an unexpected type (e.g. string instead of number). Do not let type errors bubble up as 500.',
+      endpoint,
+      duration_ms,
+    };
+  }
+
+  return {
+    id: 'V5.1.4',
+    category: 'input_validation',
+    name: 'Wrong field types handled',
+    status: 'pass',
+    evidence: `Type confusion {"id":"not_a_number"} → ${res.status} (no server error)`,
+    endpoint,
+    duration_ms,
+  };
+}
+
 // ── Public entry point ───────────────────────────────────────────────────────
 
 /** Run all ASVS V5.x input-validation / injection checks against every endpoint. */
@@ -549,6 +668,8 @@ export async function probeInjection(
         probeOversizedPayload,
         probeMalformedJson,
         probeNullByte,
+        probeMissingFields,
+        probeWrongType,
       ];
       for (const fn of probeFns) {
         results.push(await fn(endpoint, timeout));

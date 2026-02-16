@@ -190,6 +190,59 @@ export async function probeCors(
         duration_ms,
       });
     }
+
+    // ── V9.4.5  Subdomain suffix origin not reflected ───────────────
+    {
+      const t0 = performance.now();
+      let status: ProbeResult['status'] = 'skip';
+      let evidence = 'Endpoint unreachable';
+
+      // Build a subdomain-suffix attack origin from the target host.
+      // e.g. target https://example.com → test Origin https://example.com.evil.com
+      let targetHost: string;
+      try {
+        targetHost = new URL(config.target).hostname;
+      } catch {
+        targetHost = new URL(endpoint).hostname;
+      }
+      const suffixOrigin = `https://${targetHost}.evil.com`;
+
+      const res = await safeFetch(endpoint, {
+        method: 'GET',
+        headers: { Origin: suffixOrigin },
+        timeout,
+      });
+
+      if (res) {
+        const subAcao = res.headers.get('access-control-allow-origin');
+        const subAcac = res.headers.get('access-control-allow-credentials');
+
+        if (subAcao === suffixOrigin && subAcac?.toLowerCase() === 'true') {
+          status = 'fail';
+          evidence = `ACAO reflects subdomain-suffix origin: ${subAcao} with credentials allowed`;
+        } else if (subAcao === suffixOrigin) {
+          status = 'warn';
+          evidence = `ACAO reflects subdomain-suffix origin: ${subAcao} (no credentials — lower risk)`;
+        } else {
+          status = 'pass';
+          evidence = subAcao
+            ? `ACAO: ${subAcao} (suffix origin ${suffixOrigin} not reflected)`
+            : `No ACAO header returned for suffix origin ${suffixOrigin}`;
+        }
+      }
+
+      const duration_ms = Math.round(performance.now() - t0);
+      results.push({
+        id: 'V9.4.5',
+        category: 'cors',
+        name: 'Subdomain suffix origin not reflected',
+        status,
+        evidence,
+        remediation: status === 'pass' ? undefined : REMEDIATION,
+        endpoint,
+        duration_ms,
+      });
+    }
   }
 
   return results;

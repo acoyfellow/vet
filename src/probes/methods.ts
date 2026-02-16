@@ -11,6 +11,10 @@ function isSuccess(status: number): boolean {
   return status >= 200 && status < 300;
 }
 
+function isRedirect(status: number): boolean {
+  return status >= 300 && status < 400;
+}
+
 async function timedFetch(
   url: string,
   method: string,
@@ -18,8 +22,8 @@ async function timedFetch(
 ): Promise<{ status: number; headers: Headers; body: string } | null> {
   const res = await safeFetch(url, {
     method,
-    // Follow redirects so we see the final status
-    redirect: 'follow',
+    // Don't follow redirects — we need the server's actual response to the method
+    redirect: 'manual',
     timeout: timeoutMs,
   });
   if (!res) return null;
@@ -56,6 +60,20 @@ function checkTrace(
       name: 'TRACE method blocked',
       status: 'pass',
       evidence: `HTTP ${res.status}`,
+      endpoint,
+      duration_ms: durationMs,
+    };
+  }
+
+  if (isRedirect(res.status)) {
+    return {
+      id: 'V9.2.1',
+      category: 'method_enforcement',
+      name: 'TRACE method blocked',
+      status: 'warn',
+      evidence: `HTTP ${res.status}`,
+      remediation:
+        'The server responded with a redirect instead of 405. TRACE is not explicitly blocked — configure the server to reject it outright.',
       endpoint,
       duration_ms: durationMs,
     };
@@ -113,6 +131,20 @@ async function checkTrack(
       name: 'TRACK method blocked',
       status: 'pass',
       evidence: `HTTP ${res.status}`,
+      endpoint,
+      duration_ms: durationMs,
+    };
+  }
+
+  if (isRedirect(res.status)) {
+    return {
+      id: 'V9.2.2',
+      category: 'method_enforcement',
+      name: 'TRACK method blocked',
+      status: 'warn',
+      evidence: `HTTP ${res.status}`,
+      remediation:
+        'The server responded with a redirect instead of 405. TRACK is not explicitly blocked — configure the server to reject it outright.',
       endpoint,
       duration_ms: durationMs,
     };

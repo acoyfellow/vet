@@ -100,16 +100,48 @@ export async function probeHeaders(
     {
       const val = headers.get('x-frame-options');
       const upper = val?.toUpperCase();
-      const ok = upper === 'DENY' || upper === 'SAMEORIGIN';
+      const xfoOk = upper === 'DENY' || upper === 'SAMEORIGIN';
+
+      // CSP frame-ancestors can substitute for X-Frame-Options
+      let cspFrameAncestors: string | null = null;
+      const cspVal = headers.get('content-security-policy');
+      if (cspVal) {
+        const faDirective = cspVal
+          .split(';')
+          .map(d => d.trim())
+          .find(d => d.toLowerCase().startsWith('frame-ancestors'));
+        if (faDirective) {
+          cspFrameAncestors = faDirective;
+        }
+      }
+      const cspCovers =
+        !!cspFrameAncestors &&
+        (/frame-ancestors\s+'none'/i.test(cspFrameAncestors) ||
+         /frame-ancestors\s+'self'/i.test(cspFrameAncestors));
+
+      let v913status: ProbeResult['status'];
+      let v913evidence: string;
+      let v913remediation: string | undefined;
+
+      if (xfoOk) {
+        v913status = 'pass';
+        v913evidence = val!;
+      } else if (cspCovers) {
+        v913status = 'pass';
+        v913evidence = `X-Frame-Options missing but CSP covers framing: ${cspFrameAncestors}`;
+      } else {
+        v913status = 'fail';
+        v913evidence = val ?? 'Header missing';
+        v913remediation = 'Set X-Frame-Options to DENY or SAMEORIGIN, or use CSP frame-ancestors.';
+      }
+
       results.push({
         id: 'V9.1.3',
         category: 'security_headers',
         name: 'X-Frame-Options',
-        status: ok ? 'pass' : 'fail',
-        evidence: val ?? 'Header missing',
-        remediation: ok
-          ? undefined
-          : 'Set X-Frame-Options to DENY or SAMEORIGIN.',
+        status: v913status,
+        evidence: v913evidence,
+        remediation: v913remediation,
         endpoint,
         duration_ms,
       });

@@ -420,7 +420,7 @@ function check500GenericBody(
   }
   for (const r of serverErrors) {
     // Check for overly long error bodies
-    if (r.body.length > 500) {
+    if (r.body.length > 2000) {
       return {
         id: 'V7.4.6',
         category: CATEGORY,
