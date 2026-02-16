@@ -1,0 +1,9 @@
+name = "vet-docs"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Astro Cloudflare adapter outputs to dist/
+# Deploy with: bunx wrangler pages deploy dist/
+
+[build]
+command = "bun run build"

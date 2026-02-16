@@ -1,0 +1,68 @@
+---
+import Base from './Base.astro';
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description } = Astro.props;
+const currentPath = Astro.url.pathname;
+
+const nav = [
+  { section: 'Getting Started', items: [
+    { href: '/docs', label: 'Overview' },
+    { href: '/docs/tutorial', label: 'Tutorial' },
+  ]},
+  { section: 'How-to Guides', items: [
+    { href: '/docs/howto-categories', label: 'Scan specific categories' },
+    { href: '/docs/howto-ci', label: 'Add to CI pipeline' },
+    { href: '/docs/howto-oauth', label: 'Scan OAuth apps' },
+  ]},
+  { section: 'Reference', items: [
+    { href: '/docs/reference', label: 'CLI reference' },
+  ]},
+  { section: 'Explanation', items: [
+    { href: '/docs/explanation-casa', label: 'What is CASA Tier 2?' },
+    { href: '/docs/explanation-asvs', label: 'OWASP ASVS mapping' },
+  ]},
+];
+---
+
+<Base title={`${title} — vet docs`} description={description}>
+  <div class="flex">
+    <aside class="hidden w-64 shrink-0 border-r border-zinc-800 lg:block">
+      <nav class="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto p-6">
+        {nav.map(group => (
+          <div class="mb-6">
+            <h3 class="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500">{group.section}</h3>
+            <ul class="space-y-1">
+              {group.items.map(item => (
+                <li>
+                  <a
+                    href={item.href}
+                    class:list={[
+                      'block rounded-md px-3 py-1.5 text-sm transition-colors',
+                      currentPath === item.href || currentPath === item.href + '/'
+                        ? 'bg-zinc-800 text-emerald-400 font-medium'
+                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/50',
+                    ]}
+                  >
+                    {item.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
+    </aside>
+
+    <div class="min-w-0 flex-1 px-6 py-10 lg:px-12">
+      <article class="prose prose-invert prose-zinc max-w-3xl prose-headings:font-semibold prose-a:text-emerald-400 prose-a:no-underline hover:prose-a:underline prose-code:text-emerald-300 prose-code:before:content-none prose-code:after:content-none prose-pre:bg-zinc-900 prose-pre:border prose-pre:border-zinc-800">
+        <h1>{title}</h1>
+        <slot />
+      </article>
+    </div>
+  </div>
+</Base>

@@ -1,0 +1,20 @@
+{
+  "name": "vet-docs",
+  "type": "module",
+  "version": "0.0.1",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "astro": "astro"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^12.6.12",
+    "@astrojs/svelte": "^7.2.5",
+    "@astrojs/tailwind": "^6.0.2",
+    "@tailwindcss/typography": "0.5",
+    "astro": "^5.17.2",
+    "svelte": "^5.51.2",
+    "tailwindcss": "3"
+  }
+}

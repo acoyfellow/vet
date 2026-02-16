@@ -1,0 +1,79 @@
+---
+import Base from '../layouts/Base.astro';
+import Scanner from '../components/Scanner.svelte';
+---
+
+<Base>
+  <div class="px-6 py-20 lg:py-32">
+    <div class="mx-auto max-w-3xl">
+      <!-- Hero -->
+      <div class="mb-16 text-center">
+        <div class="mb-4 inline-block rounded-full border border-zinc-700 bg-zinc-800/50 px-3 py-1 text-xs font-medium text-zinc-300 tracking-wide uppercase">
+          OWASP ASVS Level 2
+        </div>
+        <h1 class="mb-4 text-4xl font-bold tracking-tight lg:text-5xl text-zinc-100">
+          Security audit<br />
+          <span class="text-emerald-400">in one command</span>
+        </h1>
+        <p class="mx-auto max-w-lg text-lg text-zinc-400">
+          Pre-scan your app for CASA Tier 2 compliance. Fix issues before the assessor arrives.
+        </p>
+      </div>
+
+      <!-- Install snippet -->
+      <div class="mb-16 rounded-lg border border-zinc-800 bg-zinc-900 p-4">
+        <div class="mb-2 flex items-center gap-2">
+          <span class="text-xs text-zinc-500 uppercase tracking-wide">Install</span>
+        </div>
+        <pre class="overflow-x-auto text-sm"><code class="text-zinc-300"><span class="text-zinc-500">$</span> git clone https://github.com/acoyfellow/vet && cd vet
+<span class="text-zinc-500">$</span> bun install && bun build src/cli.ts --compile --outfile vet
+<span class="text-zinc-500">$</span> ./vet https://your-app.com</code></pre>
+      </div>
+
+      <!-- Live Scanner -->
+      <div class="mb-16">
+        <h2 class="mb-2 text-center text-xl font-semibold text-zinc-100">Try it live</h2>
+        <p class="mb-6 text-center text-sm text-zinc-400">
+          Runs a lightweight scan from the edge &mdash; headers, methods, CORS, error disclosure.
+        </p>
+        <Scanner client:load />
+      </div>
+
+      <!-- Feature grid -->
+      <div class="mb-16 grid gap-px sm:grid-cols-2 lg:grid-cols-3 border border-zinc-800 rounded-lg overflow-hidden bg-zinc-800">
+        {[
+          { label: 'Headers', id: 'V9.1', desc: 'HSTS, CSP, X-Frame-Options, Permissions-Policy, and more.' },
+          { label: 'TLS/SSL', id: 'V9.3', desc: 'Certificate validation, TLS 1.2+ enforcement, mixed content.' },
+          { label: 'Methods', id: 'V9.2', desc: 'TRACE/TRACK blocked, proper 405 responses.' },
+          { label: 'Errors', id: 'V7', desc: 'No stack traces, no version strings, no internal paths.' },
+          { label: 'CORS', id: 'V9.4', desc: 'No wildcard on credentialed routes, no origin reflection.' },
+          { label: 'Input', id: 'V5', desc: 'SQL injection, XSS, path traversal, malformed payloads.' },
+        ].map(f => (
+          <div class="bg-zinc-950 p-5">
+            <div class="mb-2 flex items-baseline gap-2">
+              <h3 class="text-sm font-semibold text-zinc-100">{f.label}</h3>
+              <span class="font-mono text-[10px] text-zinc-500">{f.id}</span>
+            </div>
+            <p class="text-xs text-zinc-400 leading-relaxed">{f.desc}</p>
+          </div>
+        ))}
+      </div>
+
+      <!-- CTA -->
+      <div class="text-center">
+        <a
+          href="/docs/tutorial"
+          class="inline-block rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-500"
+        >
+          Read the tutorial
+        </a>
+        <a
+          href="/docs/reference"
+          class="ml-4 inline-block rounded-lg border border-zinc-700 px-6 py-2.5 text-sm font-medium text-zinc-300 transition-colors hover:border-zinc-500 hover:text-zinc-100"
+        >
+          CLI reference
+        </a>
+      </div>
+    </div>
+  </div>
+</Base>

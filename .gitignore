@@ -35,3 +35,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
 # compiled binary
 /vet
+
+# docs site
+site/node_modules/
+site/dist/
+site/.astro/
+site/.wrangler/

@@ -1,0 +1,52 @@
+---
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const { title = 'vet — CASA Tier 2 Security Scanner', description = 'One command, full OWASP ASVS compliance report.' } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{title}</title>
+  </head>
+  <body
+    class="min-h-screen bg-zinc-950 text-zinc-100 antialiased"
+  >
+    <div class="relative mx-auto flex min-h-screen max-w-screen-xl flex-col">
+      <header
+        class="sticky top-0 z-50 border-b border-zinc-800 bg-zinc-950/80 backdrop-blur-sm"
+      >
+        <nav class="mx-auto flex h-14 max-w-screen-xl items-center justify-between px-6">
+          <a href="/" class="font-mono text-sm font-bold tracking-tight text-emerald-400">vet</a>
+          <div class="flex items-center gap-6">
+            <a href="/docs" class="text-sm text-zinc-400 transition-colors hover:text-zinc-100">Docs</a>
+            <a href="/docs/reference" class="text-sm text-zinc-400 transition-colors hover:text-zinc-100">Reference</a>
+            <a
+              href="https://github.com/acoyfellow/vet"
+              class="text-sm text-zinc-400 transition-colors hover:text-zinc-100"
+            >
+              GitHub
+            </a>
+          </div>
+        </nav>
+      </header>
+
+      <main class="flex-1">
+        <slot />
+      </main>
+
+      <footer class="border-t border-zinc-800 px-6 py-6">
+        <p class="text-xs text-zinc-500">
+          &copy; {new Date().getFullYear()} vet &middot; MIT License
+        </p>
+      </footer>
+    </div>
+  </body>
+</html>
